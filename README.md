@@ -47,8 +47,8 @@ gates for isqrt4: 4 input bits -> 4 output bits (2 constant), basis c
 
 > days(m: u8 in 1..12) = match m { 2 => 28, 4 | 6 | 9 | 11 => 30, _ => 31 }
 > find days
-  cost 6   u8(0x3bbeecc >> (u32(m) << 1) & 3) + 28  packed table in one constant
-  cost 9   [31, 28, 31, ...][m - 1]                lookup table (baseline)
+  cost 7   u8(0x3bbeecc >> (u32(m) << 1) & 3) + 28  packed table in one constant
+  cost 8   [31, 28, 31, ...][m - 1]                lookup table (baseline)
 
 > rsqrt(x: f32 in 0.01..100) = 1/sqrt(x)
 > guess(x: f32, K: u32) = asfloat(K - (asuint(x) >> 1))
@@ -2455,10 +2455,19 @@ lower, and otherwise listed as "derived, but not cheaper".
 - **A map of one variable with a small range** (compares and selects, a
   table, quotients; at most 4096 values), read at every value of the
   variable:
-  - as a table in one constant, `(C >> b*(x - lo)) & (2^b - 1)`, when
-    its entries fit 32 bits, or 64 in a u64 constant (b a power of two
-    when that fits, so that the index is a shift; a bool is the low
-    bit; the least value is added back when it is not 0);
+  - as a table in one constant, `(C >> w*x) & (2^w - 1)`, in the
+    layout the active model prices lowest (`idrw_lut`): the entries as
+    they are, or less the least value (added back after the read); w
+    the bits they need, or that rounded up to a power of two so that
+    the index is a shift and not a multiply; C a u32, or a u64 where a
+    u32 cannot hold it; x itself the index (the slots below lo left
+    empty) or `x - lo`.  Each layout is built, read back at every entry
+    and priced; a tie goes to the one with fewer operations, then the
+    narrower constant, and the derivation lists the others with their
+    prices.  A bool is the low bit.  Where the cheapest is a u64, the
+    cheapest u32 comes as well, for simplify, which writes 32-bit
+    words.  find's closed form for one parameter ("packed table in one
+    constant") takes the same layouts;
   - as a multiply and a shift, `(x*M + A) >> s`: for each s, the offsets
     A that serve a multiplier M are an interval whose width is concave
     in M, so the least s with a pair is found exactly, and the
@@ -2480,7 +2489,21 @@ lower, and otherwise listed as "derived, but not cheaper".
   multiply-shift is written on the key itself (innermost keys first, so
   the largest map that fits is the one offered).  A map with literal
   arms (`match m { 2 => 28, ... }`) is read as an int where it is the
-  whole function.
+  whole function.  A select chain on `c & 7` (a block encoder's job
+  for its mode) needs no offset once its entries are 4 bits wide; the
+  3-bit layout, `(0x249749 >> (c & 7)*3) & 7`, pays a multiply by 3
+  under gt1030, and is taken where the model prices that as a shift or
+  where 4-bit entries would need a u64 that it prices dearer
+  (tests/selecttable.ucas):
+
+```
+> liz(c: u32) = (c & 7) == 3 ? 3 : ((c & 7) == 2 ? 5 : 1)
+> find liz 1                                 (cost 9 as written)
+  cost 6   int(0x11113511 >> ((c & 7) << 2) & 15)   the map ... of c & 7 as a table in one constant (8 entries of 4 bits) (derived; checked by SAT)
+      ...
+      bits [4*i, 4*i + 4) of 0x11113511 hold the value at c & 7 = i: shifting right by that many bits times c & 7 and masking reads it
+      the read costs 5 under gt1030, the other layouts: 4-bit entries less the least value 6, 3-bit entries less the least value 7, 3-bit entries 6
+```
 
 ```
 > dv(n: u32) = n % 7 == 0

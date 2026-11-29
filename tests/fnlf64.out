@@ -13,10 +13,10 @@ function level (the GLSL source read by ScarletNX's GLSL ES parser): 3 functions
     cost under gt1030 (a loop priced per iteration times its trips): 9.75 -> 7 per call
     relies on: the inferred domain (flip in {0, 1}; i in 0..15): the form holds on all of it
   main (line 7), called from no call
-    line 9: the loop leaves s as a function of flip alone (s = 0u as it starts): a table of its 2 values
+    line 9: the loop leaves s as a function of flip alone (s = 0u as it starts): find writes it as a table in one constant (2 entries of 16 bits)
       for (uint i = 0u; i < 16u; i++)
-        ->  const uint s_of_flip[2] = uint[](0xCCCCu, 0xFF00u);
-          s = s_of_flip[flip];
-      proof: the loop run at each of the 2 values of flip, the table its values
-      cost under gt1030: 358 -> 7.875 each time the loop runs
+        ->  s = (0xFF00CCCCu >> (flip << 4u)) & 0xFFFFu;
+        or  a table of its 2 values read at flip (cost 7.875)
+      proof: the loop run at each of the 2 values of flip, and the form equal to that table at every one (ucas equiv, exhaustive)
+      cost under gt1030: 358 -> 6 each time the loop runs
       relies on: flip in 0..1; s = 0u where the loop starts (the analysis's domain from the start of main)

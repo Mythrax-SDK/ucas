@@ -446,6 +446,7 @@ find t3: 512 points, computing in u32, costs from gt1030
            [3, 1, 4, 1, 5, 9, 2, 6][k] in 1..9 (proved range)
            udot4x8's sum is in 1..81: it does not wrap
            exhaustive
+  subgroup forms: the table [3, 1, 4, 1, 5, 9, 2, 6] is a closed form of the index (the map [3, 1, 4, 1, 5, 9, 2, 6][lane] of lane as a table in one constant (8 entries of 4 bits), holds where lane in [0, 7] (its range); read at lane & mask, the lane itself there and inside the table's range past it): computed at each lookup's own index, without a register or a shuffle, the function costs 21 (as written 23.625)
   subgroup forms under gt1030 (each derived, with what it holds under; cost 23.625 as written):
   cost 21.875 sg_shuffle(t1, i) + sg_shuffle(t1, j)*sg_shuffle(t1, k) where t1 = [3, 1, 4, 1, 5, 9, 2, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0][lane]
            the table [3, 1, 4, 1, 5, 9, 2, 6], read 3 times: lane i holds entry i (the table read once in each lane, at the lane's index, the lanes past its end holding 0), and sg_shuffle(v, i) is v in lane i, so each lookup is one shuffle; an index outside the table stays outside (undefined before, 0 or undefined now)
@@ -457,11 +458,13 @@ find t3: 512 points, computing in u32, costs from gt1030
   note: the result is int: searching in u32
 find T: 8 points, computing in u32, costs from gt1030
   rewrites the model prices lower (each derived, with what it holds under):
-  cost 6   int(0x51840302 >> (i << 2) & 15) + 1     the map [3, 1, 4, 1, 5, 9, 2, 6][i] of i as a table in one constant (8 entries of 4 bits) (derived; checked on every point)
+  cost 5   int(0x62951413 >> (i << 2) & 15)         the map [3, 1, 4, 1, 5, 9, 2, 6][i] of i as a table in one constant (8 entries of 4 bits) (derived; checked on every point)
       holds where i in [0, 7] (its range)
       [3, 1, 4, 1, 5, 9, 2, 6][i] at i = 0..7 is [3, 1, 4, 1, 5, 9, 2, 6] (evaluated at each of the 8)
-      bits [4*i, 4*i + 4) of 0x51840302 hold the value at i = i, less the least value: shifting right by that many bits times i and masking reads it
-  cost 6   (0x51840302 >> (i << 2) & 15) + 1        packed table in one constant
+      bits [4*i, 4*i + 4) of 0x62951413 hold the value at i = i: shifting right by that many bits times i and masking reads it
+      the read costs 5 under gt1030, the other layouts: 4-bit entries less the least value 6
+  subgroup forms: the table [3, 1, 4, 1, 5, 9, 2, 6] is a closed form of the index (the map [3, 1, 4, 1, 5, 9, 2, 6][lane] of lane as a table in one constant (8 entries of 4 bits), holds where lane in [0, 7] (its range); read at lane & mask, the lane itself there and inside the table's range past it): computed at each lookup's own index, without a register or a shuffle, the function costs 6 (as written 6.875)
+  cost 5   0x62951413 >> (i << 2) & 15              packed table in one constant
   [searched every term up to cost 5: 2097152 distinct columns, bank full; 'more' continues]
 > rev32(x: u32 uniform) = { a = ((x >> 1) & 0x55555555) | ((x & 0x55555555) << 1); b = ((a >> 2) & 0x33333333) | ((a & 0x33333333) << 2); c = ((b >> 4) & 0x0f0f0f0f) | ((b & 0x0f0f0f0f) << 4); d = ((c >> 8) & 0x00ff00ff) | ((c & 0x00ff00ff) << 8); (d >> 16) | (d << 16) }
 > find rev32 1
@@ -500,8 +503,8 @@ find nib: 256 points, computing in u8, costs from w8
 > find par 1
 find par: 256 points, computing in u8, costs from w8
   subgroup forms under w8 (each derived, with what it holds under; cost 28 as written):
-  cost 15.25 u8(sg_ballot(popcount(x & [167, 174, 206, 60, 185, 191, 139, 227][lane]) & 1 != 0))
-           every operation of the function is linear over GF(2) in the bits of x (xor, not, shifts and masks by constants, conversions, an or or a sum of fields that share no bit), so bit i of the result is the parity of x & row[i]; lane i works that bit out (that parity, the rows in a table read at the lane's index) and the ballot puts it at bit i
+  cost 14.375 u8(sg_ballot(popcount(x & u8(0xe38bbfb93cceaea7 >> (u64(lane) << 3) & 0xff)) & 1 != 0))
+           every operation of the function is linear over GF(2) in the bits of x (xor, not, shifts and masks by constants, conversions, an or or a sum of fields that share no bit), so bit i of the result is the parity of x & row[i]; lane i works that bit out (that parity, the rows in a table read at the lane's index; the table read without a load, from the lane's index: the map [167, 174, 206, 60, 185, 191, 139, 227][lane] of lane as a table in one u64 constant (8 entries of 8 bits), holds where lane in [0, 7] (its range)) and the ballot puts it at bit i
            holds in a full subgroup (all 8 lanes active); needs ballot (GL_KHR_shader_subgroup_ballot)
            checked on every point of the domain
   cost 7   [0, 241, 231, 22, 47, 222, 200, 57, 126, 143, 153, 104, 81, 160, 182, 71, 56, 201, 223, 46, 23, 230, 240, 1, 70, 183, 161, 80, 105, 152, 142, 127, 187, 74, 92, 173, 148, 101, 115, 130, 197, 52, 34, 211, 234, 27, 13, 252, 131, 114, 100, 149, 172, 93, 75, 186, 253, 12, 26, 235, 210, 35, 53, 196, 132, … (875 more characters) lookup table (baseline)
@@ -747,27 +750,32 @@ find h5: 1024 points (sampled; matches verified on the whole domain), computing 
       the fma rounds f32((a*a + 3)) - 11 q0 = (a*a + 3) % 11 once: an integer in [0, 11), an f32, so it does not round
       that remainder + 1.5*2^23 is an integer in [2^23, 2^24), where every integer is an f32: the add does not round
       its bits are 0x4B000000 + (that remainder + 2^22) = 0x4B400000 + that remainder (exponent field 150, the mantissa the integer less 2^23): subtracting 0x4B400000 leaves that remainder
-  cost 76  (a*a + 3) % 11 + (b*b + 3) % 11 + (c*c + 3) % 11 + (d*d + 3) % 11 + (u32(0x7063236075570632 >> (u64(e) << 2) & 15) + 1) the map (e*e + 3) % 11 of e as a table in one u64 constant (16 entries of 4 bits) (derived; checked on every point)
+  cost 75  (a*a + 3) % 11 + (b*b + 3) % 11 + (c*c + 3) % 11 + (d*d + 3) % 11 + u32(0x8174347186681743 >> (u64(e) << 2) & 15) the map (e*e + 3) % 11 of e as a table in one u64 constant (16 entries of 4 bits) (derived; checked on every point)
       holds where e in [0, 15] (its range)
       (e*e + 3) % 11 at e = 0..15 is [3, 4, 7, 1, 8, 6, 6, 8, 1, 7, 4, 3, 4, 7, 1, 8] (evaluated at each of the 16)
-      bits [4*i, 4*i + 4) of 0x7063236075570632 hold the value at e = i, less the least value: shifting right by that many bits times e and masking reads it
-  cost 76  (a*a + 3) % 11 + (b*b + 3) % 11 + (c*c + 3) % 11 + (u32(0x7063236075570632 >> (u64(d) << 2) & 15) + 1) + (e*e + 3) % 11 the map (d*d + 3) % 11 of d as a table in one u64 constant (16 entries of 4 bits) (derived; checked on every point)
+      bits [4*i, 4*i + 4) of 0x8174347186681743 hold the value at e = i: shifting right by that many bits times e and masking reads it
+      the read costs 5 under gt1030, the other layouts: 4-bit entries less the least value in a u64 6, 3-bit entries less the least value in a u64 7
+  cost 75  (a*a + 3) % 11 + (b*b + 3) % 11 + (c*c + 3) % 11 + u32(0x8174347186681743 >> (u64(d) << 2) & 15) + (e*e + 3) % 11 the map (d*d + 3) % 11 of d as a table in one u64 constant (16 entries of 4 bits) (derived; checked on every point)
       holds where d in [0, 15] (its range)
       (d*d + 3) % 11 at d = 0..15 is [3, 4, 7, 1, 8, 6, 6, 8, 1, 7, 4, 3, 4, 7, 1, 8] (evaluated at each of the 16)
-      bits [4*i, 4*i + 4) of 0x7063236075570632 hold the value at d = i, less the least value: shifting right by that many bits times d and masking reads it
-  cost 76  (a*a + 3) % 11 + (b*b + 3) % 11 + (u32(0x7063236075570632 >> (u64(c) << 2) & 15) + 1) + (d*d + 3) % 11 + (e*e + 3) % 11 the map (c*c + 3) % 11 of c as a table in one u64 constant (16 entries of 4 bits) (derived; checked on every point)
+      bits [4*i, 4*i + 4) of 0x8174347186681743 hold the value at d = i: shifting right by that many bits times d and masking reads it
+      the read costs 5 under gt1030, the other layouts: 4-bit entries less the least value in a u64 6, 3-bit entries less the least value in a u64 7
+  cost 75  (a*a + 3) % 11 + (b*b + 3) % 11 + u32(0x8174347186681743 >> (u64(c) << 2) & 15) + (d*d + 3) % 11 + (e*e + 3) % 11 the map (c*c + 3) % 11 of c as a table in one u64 constant (16 entries of 4 bits) (derived; checked on every point)
       holds where c in [0, 15] (its range)
       (c*c + 3) % 11 at c = 0..15 is [3, 4, 7, 1, 8, 6, 6, 8, 1, 7, 4, 3, 4, 7, 1, 8] (evaluated at each of the 16)
-      bits [4*i, 4*i + 4) of 0x7063236075570632 hold the value at c = i, less the least value: shifting right by that many bits times c and masking reads it
-  cost 76  (a*a + 3) % 11 + (u32(0x7063236075570632 >> (u64(b) << 2) & 15) + 1) + (c*c + 3) % 11 + (d*d + 3) % 11 + (e*e + 3) % 11 the map (b*b + 3) % 11 of b as a table in one u64 constant (16 entries of 4 bits) (derived; checked on every point)
+      bits [4*i, 4*i + 4) of 0x8174347186681743 hold the value at c = i: shifting right by that many bits times c and masking reads it
+      the read costs 5 under gt1030, the other layouts: 4-bit entries less the least value in a u64 6, 3-bit entries less the least value in a u64 7
+  cost 75  (a*a + 3) % 11 + u32(0x8174347186681743 >> (u64(b) << 2) & 15) + (c*c + 3) % 11 + (d*d + 3) % 11 + (e*e + 3) % 11 the map (b*b + 3) % 11 of b as a table in one u64 constant (16 entries of 4 bits) (derived; checked on every point)
       holds where b in [0, 15] (its range)
       (b*b + 3) % 11 at b = 0..15 is [3, 4, 7, 1, 8, 6, 6, 8, 1, 7, 4, 3, 4, 7, 1, 8] (evaluated at each of the 16)
-      bits [4*i, 4*i + 4) of 0x7063236075570632 hold the value at b = i, less the least value: shifting right by that many bits times b and masking reads it
-  cost 76  u32(0x7063236075570632 >> (u64(a) << 2) & 15) + 1 + (b*b + 3) % 11 + (c*c + 3) % 11 + (d*d + 3) % 11 + (e*e + 3) % 11 the map (a*a + 3) % 11 of a as a table in one u64 constant (16 entries of 4 bits) (derived; checked on every point)
+      bits [4*i, 4*i + 4) of 0x8174347186681743 hold the value at b = i: shifting right by that many bits times b and masking reads it
+      the read costs 5 under gt1030, the other layouts: 4-bit entries less the least value in a u64 6, 3-bit entries less the least value in a u64 7
+  cost 75  u32(0x8174347186681743 >> (u64(a) << 2) & 15) + (b*b + 3) % 11 + (c*c + 3) % 11 + (d*d + 3) % 11 + (e*e + 3) % 11 the map (a*a + 3) % 11 of a as a table in one u64 constant (16 entries of 4 bits) (derived; checked on every point)
       holds where a in [0, 15] (its range)
       (a*a + 3) % 11 at a = 0..15 is [3, 4, 7, 1, 8, 6, 6, 8, 1, 7, 4, 3, 4, 7, 1, 8] (evaluated at each of the 16)
-      bits [4*i, 4*i + 4) of 0x7063236075570632 hold the value at a = i, less the least value: shifting right by that many bits times a and masking reads it
-  cost 34  u32(0x7063236075570632 >> (u64(a) << 2) & 15) + 1 + (u32(0x7063236075570632 >> (u64(b) << 2) & 15) + 1) + (u32(0x7063236075570632 >> (u64(c) << 2) & 15) + 1) + (u32(0x7063236075570632 >> (u64(d) << 2) & 15) + 1) + (u32(0x7063236075570632 >> (u64(e) << 2) & 15) + 1) all of them: the map (e*e + 3) % 11 of e as a table in one u64 constant (16 entries of 4 bits), then the map (d*d + 3) % 11 of d as a table in one u64 constant (16 entries of 4 bits), then the map (c*c + 3) % 11 of c as a table in one u64 constant (16 entries of 4 bits), then the map (b*b + 3) % 11 of b as a table in one u64 constant (16 entries of 4 bits), then the map (a*a + 3) % 11 of a as a table in one u64 constant (16 entries of 4 bits) (derived)
+      bits [4*i, 4*i + 4) of 0x8174347186681743 hold the value at a = i: shifting right by that many bits times a and masking reads it
+      the read costs 5 under gt1030, the other layouts: 4-bit entries less the least value in a u64 6, 3-bit entries less the least value in a u64 7
+  cost 29  u32(0x8174347186681743 >> (u64(a) << 2) & 15) + u32(0x8174347186681743 >> (u64(b) << 2) & 15) + u32(0x8174347186681743 >> (u64(c) << 2) & 15) + u32(0x8174347186681743 >> (u64(d) << 2) & 15) + u32(0x8174347186681743 >> (u64(e) << 2) & 15) all of them: the map (e*e + 3) % 11 of e as a table in one u64 constant (16 entries of 4 bits), then the map (d*d + 3) % 11 of d as a table in one u64 constant (16 entries of 4 bits), then the map (c*c + 3) % 11 of c as a table in one u64 constant (16 entries of 4 bits), then the map (b*b + 3) % 11 of b as a table in one u64 constant (16 entries of 4 bits), then the map (a*a + 3) % 11 of a as a table in one u64 constant (16 entries of 4 bits) (derived)
   dot products under gt1030 (sums of products laid into lanes; cost 86.5 as written):
   cost 85.5 (a*a + 3) % 11 + (udot4x8(b, b) + 3) % 11 + (c*c + 3) % 11 + (d*d + 3) % 11 + (e*e + 3) % 11
            udot4x8 (4 x 8-bit lanes, unsigned): lane 0: b * b
@@ -775,9 +783,9 @@ find h5: 1024 points (sampled; matches verified on the whole domain), computing 
            udot4x8's sum is in 0..225: it does not wrap
            exhaustive
   subgroup forms under gt1030 (each derived, with what it holds under; cost 86.5 as written):
-  cost 30.875 sg_shuffle(t1, a) + sg_shuffle(t1, b) + sg_shuffle(t1, c) + sg_shuffle(t1, d) + sg_shuffle(t1, e) where t1 = [3, 4, 7, 1, 8, 6, 6, 8, 1, 7, 4, 3, 4, 7, 1, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0][lane]
+  cost 30  sg_shuffle(t1, a) + sg_shuffle(t1, b) + sg_shuffle(t1, c) + sg_shuffle(t1, d) + sg_shuffle(t1, e) where t1 = u32(0x8174347186681743 >> (u64(lane & 15) << 2) & 15)
            (x*x + 3) % 11 is read at 5 keys (a, b, c, d, e); at x = 0..15, every point evaluated, it is the table [3, 4, 7, 1, 8, 6, 6, 8, 1, 7, 4, 3, 4, 7, 1, 8]
-           the table [3, 4, 7, 1, 8, 6, 6, 8, 1, 7, 4, 3, 4, 7, 1, 8], read 5 times: lane i holds entry i (the table read once in each lane, at the lane's index, the lanes past its end holding 0), and sg_shuffle(v, i) is v in lane i, so each lookup is one shuffle; an index outside the table stays outside (undefined before, 0 or undefined now)
+           the table [3, 4, 7, 1, 8, 6, 6, 8, 1, 7, 4, 3, 4, 7, 1, 8], read 5 times: lane i computes entry i from its own index, without a load (the map [3, 4, 7, 1, 8, 6, 6, 8, 1, 7, 4, 3, 4, 7, 1, 8][lane] of lane as a table in one u64 constant (16 entries of 4 bits), holds where lane in [0, 15] (its range); read at lane & mask, the lane itself there and inside the table's range past it), and sg_shuffle(v, i) is v in lane i, so each lookup is one shuffle; an index outside the table stays outside (undefined before, the form's value there or undefined now)
            holds in a full subgroup (all 32 lanes active); needs shuffle (GL_KHR_shader_subgroup_shuffle)
            checked on every point of the domain
   nothing new up to cost 3 (term bank full)
@@ -858,25 +866,29 @@ find p4: 1024 points (sampled; matches verified on the whole domain), computing 
       the fma rounds f32((37i)) - 17 q0 = (37i) % 17 once: an integer in [0, 17), an f32, so it does not round
       that remainder + 1.5*2^23 is an integer in [2^23, 2^24), where every integer is an f32: the add does not round
       its bits are 0x4B000000 + (that remainder + 2^22) = 0x4B400000 + that remainder (exponent field 150, the mantissa the integer less 2^23): subtracting 0x4B400000 leaves that remainder
-  cost 48  popcount(37i % 17) + popcount(37j % 17) + ((0x60d50 >> (k << 1) & 3) + 1) + y the map popcount(37k % 17) of k as a table in one constant (8 entries of 2 bits) (derived; checked by SAT)
+  cost 47  popcount(37i % 17) + popcount(37j % 17) + u32(0x2311422200 >> (u64(k) << 2) & 15) + y the map popcount(37k % 17) of k as a table in one u64 constant (8 entries of 4 bits) (derived; checked by SAT)
       holds where k in [2, 9] (its range)
       popcount(37k % 17) at k = 2..9 is [2, 2, 2, 4, 1, 1, 3, 2] (evaluated at each of the 8)
-      bits [2*i, 2*i + 2) of 0x60d50 hold the value at k = i, less the least value: shifting right by that many bits times k and masking reads it
-  cost 48  popcount(37i % 17) + ((0x60d50 >> (j << 1) & 3) + 1) + popcount(37k % 17) + y the map popcount(37j % 17) of j as a table in one constant (8 entries of 2 bits) (derived; checked by SAT)
+      bits [4*i, 4*i + 4) of 0x2311422200 hold the value at k = i: shifting right by that many bits times k and masking reads it
+      the read costs 5 under gt1030, the other layouts: 2-bit entries less the least value 6, 4-bit entries from lo 6, 3-bit entries 6
+  cost 47  popcount(37i % 17) + u32(0x2311422200 >> (u64(j) << 2) & 15) + popcount(37k % 17) + y the map popcount(37j % 17) of j as a table in one u64 constant (8 entries of 4 bits) (derived; checked by SAT)
       holds where j in [2, 9] (its range)
       popcount(37j % 17) at j = 2..9 is [2, 2, 2, 4, 1, 1, 3, 2] (evaluated at each of the 8)
-      bits [2*i, 2*i + 2) of 0x60d50 hold the value at j = i, less the least value: shifting right by that many bits times j and masking reads it
-  cost 48  (0x60d50 >> (i << 1) & 3) + 1 + popcount(37j % 17) + popcount(37k % 17) + y the map popcount(37i % 17) of i as a table in one constant (8 entries of 2 bits) (derived; checked by SAT)
+      bits [4*i, 4*i + 4) of 0x2311422200 hold the value at j = i: shifting right by that many bits times j and masking reads it
+      the read costs 5 under gt1030, the other layouts: 2-bit entries less the least value 6, 4-bit entries from lo 6, 3-bit entries 6
+  cost 47  u32(0x2311422200 >> (u64(i) << 2) & 15) + popcount(37j % 17) + popcount(37k % 17) + y the map popcount(37i % 17) of i as a table in one u64 constant (8 entries of 4 bits) (derived; checked by SAT)
       holds where i in [2, 9] (its range)
       popcount(37i % 17) at i = 2..9 is [2, 2, 2, 4, 1, 1, 3, 2] (evaluated at each of the 8)
-      bits [2*i, 2*i + 2) of 0x60d50 hold the value at i = i, less the least value: shifting right by that many bits times i and masking reads it
-  cost 21  (0x60d50 >> (i << 1) & 3) + 1 + ((0x60d50 >> (j << 1) & 3) + 1) + ((0x60d50 >> (k << 1) & 3) + 1) + y all of them: the map popcount(37k % 17) of k as a table in one constant (8 entries of 2 bits), then the map popcount(37j % 17) of j as a table in one constant (8 entries of 2 bits), then the map popcount(37i % 17) of i as a table in one constant (8 entries of 2 bits) (derived)
+      bits [4*i, 4*i + 4) of 0x2311422200 hold the value at i = i: shifting right by that many bits times i and masking reads it
+      the read costs 5 under gt1030, the other layouts: 2-bit entries less the least value 6, 4-bit entries from lo 6, 3-bit entries 6
+  cost 18  u32(0x2311422200 >> (u64(i) << 2) & 15) + u32(0x2311422200 >> (u64(j) << 2) & 15) + u32(0x2311422200 >> (u64(k) << 2) & 15) + y all of them: the map popcount(37k % 17) of k as a table in one u64 constant (8 entries of 4 bits), then the map popcount(37j % 17) of j as a table in one u64 constant (8 entries of 4 bits), then the map popcount(37i % 17) of i as a table in one u64 constant (8 entries of 4 bits) (derived)
   dot products under gt1030 (sums of products laid into lanes; cost 61.5 as written):
   cost 59.5 popcount(37i % 17) + popcount(udot4x8(j, 0x25) % 17) + popcount(37k % 17) + y
            udot4x8 (4 x 8-bit lanes, unsigned): lane 0: j * 37
            j in 2..9 (proved range)
            udot4x8's sum is in 74..333: it does not wrap
            proved by SAT: 11612 AIG nodes, 0 conflicts
+  subgroup forms: the table [2, 2, 2, 4, 1, 1, 3, 2] is a closed form of the index (the map [2, 2, 2, 4, 1, 1, 3, 2][lane] of lane as a table in one constant (8 entries of 4 bits), holds where lane in [0, 7] (its range); read at lane & mask, the lane itself there and inside the table's range past it): computed at each lookup's own index, without a register or a shuffle, the function costs 24 (as written 61.5)
   subgroup forms under gt1030 (each derived, with what it holds under; cost 61.5 as written):
   cost 24.875 sg_shuffle(t1, i - 2) + sg_shuffle(t1, j - 2) + sg_shuffle(t1, k - 2) + y where t1 = [2, 2, 2, 4, 1, 1, 3, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0][lane]
            popcount(37x % 17) is read at 3 keys (i, j, k); at x = 2..9, every point evaluated, it is the table [2, 2, 2, 4, 1, 1, 3, 2]

@@ -30,6 +30,9 @@ struct irw {
 	int factor;		/* a common factor taken out of a sum, in a
 				 * sized integer type (ifx.c): what simplify
 				 * reads a sum for */
+	int alt32;		/* a map's cheapest table in a u32 where the
+				 * cheapest is a u64 (idrw.c): for what writes
+				 * 32-bit words; find does not list it */
 };
 
 /* ranges of root's subterms on f's domain (g: f with the parameters'
@@ -49,6 +52,18 @@ struct irw *irw_add(struct irw **out, int *n, int *cap, nid root, nid from,
 void idrw_node(struct ivc *c, nid root, nid n, struct irw **out, int *cnt,
     int *cap);
 void idrw_maps(struct ivc *c, nid root, struct irw **out, int *cnt, int *cap);
+/* K values (v[i] at x = lo + i) in one constant of at most maxw bits
+ * read by a shift and a mask, in the layout the active model prices
+ * lowest; 0 when none fits */
+struct idrw_lut {
+	uint64_t C;		/* the constant */
+	int64_t off;		/* added after the read: 0, or the least value */
+	int bw, W, direct;	/* bits an entry, bits of C, x not less lo */
+	float cost;		/* the read's price */
+	char alts[240];		/* the other layouts tried, with their prices */
+};
+nid idrw_lut(const int64_t *v, int K, int64_t lo, nid x, ty_t t, int maxw,
+    struct idrw_lut *L);
 /* x / d for x in [0, n] as (x M) >> s in u32: s, or 0 when none serves */
 int idrw_divk(uint64_t n, uint64_t d, uint64_t *m);
 int irw_cands(const struct func *f, nid root, struct irw **out);
