@@ -1195,19 +1195,41 @@ static const struct {
 	    "int strcmp(const char *a, const char *b); "
 	    "char *strcpy(char *restrict d, const char *restrict s); "
 	    "void *memchr(const void *s, int c, size_t n); "
-	    "char *strchr(const char *s, int c);\n"},
+	    "char *strchr(const char *s, int c); "
+	    "int strncmp(const char *a, const char *b, size_t n); "
+	    "char *strncpy(char *restrict d, const char *restrict s, size_t n); "
+	    "char *strcat(char *restrict d, const char *restrict s); "
+	    "char *strrchr(const char *s, int c);\n"},
 	{"stdlib.h",
 	    "#include <stddef.h>\n"
 	    "void *malloc(size_t n); void *calloc(size_t n, size_t m); "
 	    "void *realloc(void *p, size_t n); void free(void *p); "
 	    "void abort(void); void exit(int s); int abs(int x); "
-	    "long labs(long x); int rand(void);\n"},
+	    "long labs(long x); int rand(void); int atoi(const char *s); "
+	    "long atol(const char *s); "
+	    "long strtol(const char *restrict s, char **restrict e, int b);\n"
+	    "#define EXIT_SUCCESS 0\n#define EXIT_FAILURE 1\n"},
+	{"ctype.h",
+	    "int isdigit(int c); int isalpha(int c); int isalnum(int c); "
+	    "int isspace(int c); int isupper(int c); int islower(int c); "
+	    "int isxdigit(int c); int isprint(int c); int ispunct(int c); "
+	    "int toupper(int c); int tolower(int c);\n"},
+	{"errno.h",
+	    "extern int errno;\n#define EDOM 33\n#define ERANGE 34\n"
+	    "#define EINVAL 22\n#define ENOMEM 12\n"},
 	{"stdio.h",
 	    "#include <stddef.h>\n"
 	    "typedef struct __FILE FILE; extern FILE *stdout, *stderr; "
 	    "int printf(const char *restrict f, ...); "
 	    "int fprintf(FILE *restrict o, const char *restrict f, ...); "
-	    "int puts(const char *s); int putchar(int c);\n"},
+	    "int puts(const char *s); int putchar(int c); "
+	    "int fputs(const char *restrict s, FILE *restrict o); "
+	    "int fputc(int c, FILE *o); int putc(int c, FILE *o); "
+	    "size_t fwrite(const void *restrict p, size_t s, size_t n, "
+	    "FILE *restrict o); "
+	    "int sprintf(char *restrict d, const char *restrict f, ...); "
+	    "int snprintf(char *restrict d, size_t n, const char *restrict f, "
+	    "...);\n"},
 	{"math.h",
 	    "double sqrt(double); float sqrtf(float); double fabs(double); "
 	    "float fabsf(float); double floor(double); float floorf(float); "
@@ -1248,6 +1270,8 @@ static const struct {
 };
 
 static void process(struct reader *r, struct ptbuf *out);
+
+const char *cf_pp_tail;
 
 static void
 include_text(struct reader *r, const char *name, const char *text,
@@ -1750,6 +1774,11 @@ cf_preprocess(struct cf_unit *u, const char *path, const char *text,
 	process(&r, &out);
 	while (r.nf > 0)
 		rd_pop(&r);
+	/* added (the macro rewrite, cf_macro.c): the contract's models, C
+	 * definitions in a file of their own after the main file, so the
+	 * lowering inlines them and the emitter never prints them */
+	if (cf_pp_tail && cf_pp_tail[0] && !PP.err)
+		include_text(&r, "<contract>", cf_pp_tail, 0, &out);
 	if (PP.err) {
 		sb_puts(&u->err, PP.err);
 		free(out.t);
