@@ -3,7 +3,7 @@ c optimize: 3 functions, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v
   steps (line 8): not lowered: a loop that may run more than 66 times
   main (line 18): not lowered: line 18: a parameter that is not an integer or a float (argv)
   main: architecture rewrite (not applied: the macro rewrite is cheaper): tabulate steps: a table of 99 values over x in [1, 99] (exact for every input)
-    proof: each rewrite as stated, the whole program validated on all 110 inputs of the contract; cost 33583.3 -> 1442.7 cycles per run
+    proof: each rewrite as stated, the whole program validated on all 110 inputs of the contract; cost 33588.3 -> 1447.7 cycles per run
     changed lines (not applied):
       static int ucas_orig_steps(unsigned x)
       /* ucas: steps as a table over the box its arguments were seen in (every entry its value, computed) */
@@ -23,7 +23,7 @@ c optimize: 3 functions, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v
       		return ucas_memo_steps[ucas_i];
       	return ucas_orig_steps(x);
   main (line 18): macro rewrite: 3 behaviours over 110 inputs; the behaviour chosen by a decision tree
-    proof: exhaustive over the contract (all 110 inputs run through both programs: translation validation); cost 33583.3 -> 648.9 cycles per run
+    proof: exhaustive over the contract (all 110 inputs run through both programs: translation validation); cost 33588.3 -> 648.9 cycles per run
     e.g. argc = 2, argv[1] = "0": log_event(1, "longest"); stdout "longest chain up to 1: 1 (0 steps)\n"; return 0
 optimised C:
   /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
@@ -232,9 +232,9 @@ c optimize: 3 functions, 2 rewrites proved (0 exhaustive, 2 by SAT) for x86-64-v
       	}
       }
   main: architecture rewrite: stack: the malloc of 16 bytes at line 30 becomes a buffer of main (its objects never outlive it) (validated over the contract)
-    proof: each rewrite as stated, the whole program validated on all 2198 inputs of the contract; cost 390.5 -> 367.5 cycles per run (c optimize alone: 390.5)
+    proof: each rewrite as stated, the whole program validated on all 2198 inputs of the contract; cost 405.5 -> 382.5 cycles per run (c optimize alone: 405.5)
   main (line 28): macro rewrite (not applied: not cheaper): 4 behaviours over 2198 inputs; the behaviour chosen by a decision tree
-    proof: exhaustive over the contract (all 2198 inputs run through both programs: translation validation); cost 390.5 -> 489.2 cycles per run (c optimize alone: 390.5)
+    proof: exhaustive over the contract (all 2198 inputs run through both programs: translation validation); cost 405.5 -> 489.2 cycles per run (c optimize alone: 405.5)
     e.g. argc = 1, argv[1] = "aaa": stderr "usage: calc add|sub|mul\n"; return 2
     code (not applied):
       #ifndef UCAS_MACRO_HELPERS
@@ -556,7 +556,7 @@ c optimize: 2 functions, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v
   vowels (line 6): not lowered: line 6: a parameter that is not an integer or a float (s)
   main (line 15): not lowered: line 15: a parameter that is not an integer or a float (argv)
   main: architecture rewrite (a hint: not applied, the option macro applies it): stack: the malloc of 16 bytes at line 17 becomes a buffer of main (its objects never outlive it) (validated over the contract); hoist strlen(s) out of the loop at line 9 (it returned the same value all through each run of the loop) (validated over the contract)
-    proof: each rewrite as stated, the whole program validated on all 18278 inputs of the contract; cost 555.2 -> 498.2 cycles per run
+    proof: each rewrite as stated, the whole program validated on all 18278 inputs of the contract; cost 589.8 -> 518.0 cycles per run
     changed lines (not applied):
       	{ unsigned long ucas_h0 = strlen(s); for (k = 0; k < (int)ucas_h0; k++)
       			n++; }
@@ -972,16 +972,16 @@ c optimize: 1 function, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v3
       		peak = cf_rn0;
       	}
       }
-trace: architecture: narrow hist (4-byte elements) to unsigned char: its values stay in [0, 10]: 368091.8 -> 367657.8 cycles per run
-trace: architecture: soa: ps (an array of 2048 structs used field by field) as 8 arrays, one per field: 368091.8 -> 284111.8 cycles per run
-trace: architecture: narrow ucas_ps_x (4-byte elements) to short: its values stay in [-18, 2065]: 284111.8 -> 281807.8 cycles per run
-trace: architecture: narrow ucas_ps_vx (4-byte elements) to signed char: its values stay in [-2, 2]: 284111.8 -> 280655.8 cycles per run
-trace: architecture: narrow hist (4-byte elements) to unsigned char: its values stay in [0, 10]: 284111.8 -> 283679.8 cycles per run
-trace: architecture: narrow ucas_ps_x (4-byte elements) to short: its values stay in [-18, 2065]: 280655.8 -> 278351.8 cycles per run
-trace: architecture: narrow hist (4-byte elements) to unsigned char: its values stay in [0, 10]: 280655.8 -> 280223.8 cycles per run
-trace: architecture: narrow hist (4-byte elements) to unsigned char: its values stay in [0, 10]: 278351.8 -> 277919.8 cycles per run
+trace: architecture: narrow hist (4-byte elements) to unsigned char: its values stay in [0, 10]: 368096.8 -> 367662.8 cycles per run
+trace: architecture: soa: ps (an array of 2048 structs used field by field) as 8 arrays, one per field: 368096.8 -> 284116.8 cycles per run
+trace: architecture: narrow ucas_ps_x (4-byte elements) to short: its values stay in [-18, 2065]: 284116.8 -> 281812.8 cycles per run
+trace: architecture: narrow ucas_ps_vx (4-byte elements) to signed char: its values stay in [-2, 2]: 284116.8 -> 280660.8 cycles per run
+trace: architecture: narrow hist (4-byte elements) to unsigned char: its values stay in [0, 10]: 284116.8 -> 283684.8 cycles per run
+trace: architecture: narrow ucas_ps_x (4-byte elements) to short: its values stay in [-18, 2065]: 280660.8 -> 278356.8 cycles per run
+trace: architecture: narrow hist (4-byte elements) to unsigned char: its values stay in [0, 10]: 280660.8 -> 280228.8 cycles per run
+trace: architecture: narrow hist (4-byte elements) to unsigned char: its values stay in [0, 10]: 278356.8 -> 277924.8 cycles per run
   main: architecture rewrite (not applied: the macro rewrite is cheaper): soa: ps (an array of 2048 structs used field by field) as 8 arrays, one per field (validated over the contract); narrow ucas_ps_vx (4-byte elements) to signed char: its values stay in [-2, 2] (validated over the contract); narrow ucas_ps_x (4-byte elements) to short: its values stay in [-18, 2065] (validated over the contract); narrow hist (4-byte elements) to unsigned char: its values stay in [0, 10] (validated over the contract)
-    proof: each rewrite as stated, the whole program validated on all 10 inputs of the contract; cost 368091.8 -> 277919.8 cycles per run
+    proof: each rewrite as stated, the whole program validated on all 10 inputs of the contract; cost 368096.8 -> 277924.8 cycles per run
     changed lines (not applied):
       static short ucas_ps_x[2048];
       static int ucas_ps_y[2048];
@@ -997,7 +997,7 @@ trace: architecture: narrow hist (4-byte elements) to unsigned char: its values 
       			ucas_ps_x[i] += ucas_ps_vx[i];
       		hist[ucas_ps_x[i] & 255]++;
   main (line 11): macro rewrite: 1 behaviour over 10 inputs
-    proof: exhaustive over the contract (all 10 inputs run through both programs: translation validation); cost 368091.8 -> 308.2 cycles per run
+    proof: exhaustive over the contract (all 10 inputs run through both programs: translation validation); cost 368096.8 -> 308.2 cycles per run
     e.g. argc = 2, argv[1] = "0": stdout "after 0 steps the fullest bucket holds 8\n"; return 0
 optimised C:
   /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
@@ -1031,5 +1031,178 @@ optimised C:
   	long ucas_f2 = (argc > 1 ? ucas_m_sdec(argv[1]) : 0L);
   	printf("after %s steps the fullest bucket holds %ld\n", argv[1], (ucas_f2 < 1L ? 8L : (ucas_f2 < 2L ? 9L : ucas_f2 < 3L ? 10L : ucas_f2 < 7L ? 9L : ucas_f2 < 8L ? 10L : 9L)));
   	return (int)0L;
+  }
+  
+> c optimize cfront/macro9.c nofile contract cfront/macro9.ucm trace macro
+c optimize: 2 functions, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v3
+  keyword (line 8): not lowered: line 8: a parameter that is not an integer or a float (s)
+  main (line 17): not lowered: line 17: a parameter that is not an integer or a float (argv)
+trace: architecture: dispatch: keyword rebuilt over the strings of length 2..2 in [97, 122] it was called with (exhaustive there), the original for any other: 671.5 -> 615.7 cycles per run
+  main: architecture rewrite (not applied: the macro rewrite is cheaper): dispatch: keyword rebuilt over the strings of length 2..2 in [97, 122] it was called with (exhaustive there), the original for any other (exact for every input)
+    proof: each rewrite as stated, the whole program validated on all 676 inputs of the contract; cost 671.5 -> 579.7 cycles per run
+    changed lines (not applied):
+      #ifndef UCAS_MACRO_INBOX
+      #define UCAS_MACRO_INBOX
+      static int ucas_m_inbox(const char *s, int lmin, int lmax, int clo, int chi)
+      	int n = 0;
+      	for (; s[n]; n++)
+      		if (n >= lmax || (unsigned char)s[n] < clo || (unsigned char)s[n] > chi)
+      			return 0;
+      	return n >= lmin;
+      #endif
+      static int ucas_orig_keyword(const char *s)
+      #ifndef UCAS_MACRO_HELPERS
+      #define UCAS_MACRO_HELPERS
+      static long ucas_m_slen(const char *s) { long n = 0; while (s[n]) n++; return n; }
+      static long ucas_m_sdec(const char *s) { long v = 0; int g = *s == '-'; s += g; while (*s) v = v * 10 + (*s++ - '0'); return g ? -v : v; }
+      static long ucas_m_sidx(const char *s, long lmin, long r, int clo)
+      	long n = ucas_m_slen(s), b = 0, p = 1, ix = 0, k;
+      	for (k = 0; k < n; k++) { if (k >= lmin) b += p; p *= r; }
+      	for (k = n - 1; k >= 0; k--) ix = ix * r + ((unsigned char)s[k] - clo);
+      	return b + ix;
+      static long ucas_m_streq(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
+      static long ucas_m_sch(const char *s, int k) { int j; for (j = 0; j < k; j++) if (!s[j]) return -1; return s[k] ? (unsigned char)s[k] : -1; }
+      #endif
+      static const signed char ucas0_t0[676] = {
+      	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 0, -1, -1, -1, -1, -1,
+      	10, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  main (line 17): macro rewrite: 9 behaviours over 676 inputs, 1 table; the behaviour chosen by a table
+    proof: exhaustive over the contract (all 676 inputs run through both programs: translation validation); cost 671.5 -> 477.2 cycles per run
+    e.g. argc = 2, argv[1] = "aa": stdout "0 keywords\n"; return 0
+optimised C:
+  /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
+  #include <stdio.h>
+  #include <string.h>
+  
+  /* a keyword table searched by strcmp, one keyword after another */
+  static const char *const kw[] = { "if", "do", "or", "in", "is", "as", "at",
+      "by", "to", "on", "of", "up" };
+  
+  static int keyword(const char *s)
+  {
+  	int k;
+  	for (k = 0; k < 12; k++)
+  		if (strcmp(s, kw[k]) == 0)
+  			return k;
+  	return -1;
+  }
+  
+  #ifndef UCAS_MACRO_HELPERS
+  #define UCAS_MACRO_HELPERS
+  static long ucas_m_slen(const char *s) { long n = 0; while (s[n]) n++; return n; }
+  static long ucas_m_sdec(const char *s) { long v = 0; int g = *s == '-'; s += g; while (*s) v = v * 10 + (*s++ - '0'); return g ? -v : v; }
+  static long ucas_m_sidx(const char *s, long lmin, long r, int clo)
+  {
+  	long n = ucas_m_slen(s), b = 0, p = 1, ix = 0, k;
+  	for (k = 0; k < n; k++) { if (k >= lmin) b += p; p *= r; }
+  	for (k = n - 1; k >= 0; k--) ix = ix * r + ((unsigned char)s[k] - clo);
+  	return b + ix;
+  }
+  static long ucas_m_streq(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
+  static long ucas_m_sch(const char *s, int k) { int j; for (j = 0; j < k; j++) if (!s[j]) return -1; return s[k] ? (unsigned char)s[k] : -1; }
+  #endif
+  static const unsigned char ucas0_t0[676] = {
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0,
+  	3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0,
+  	3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3,
+  	0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 3, 0, 0, 6, 0, 0, 0, 0, 3, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 3, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0
+  };
+  int main(int argc, char **argv)
+  {
+  	/* ucas macro rewrite: 676 inputs, 9 behaviours; see the report */
+  	long ucas_f3 = (argc > 1 ? ucas_m_sidx(argv[1], 2, 26, 97) : 0L);
+  	long ucas_f17 = (argc > 1 ? ucas_m_streq(argv[1], "up") : 0L);
+  	switch ((int)(long)ucas0_t0[ucas_f3 - 0L]) {
+  	case 0: {
+  	fputs("0 keywords\n", stdout);
+  	return (int)0L;
+  	}
+  	case 1: {
+  	fputs("0 keywords\n", stdout);
+  	return (int)0L;
+  	}
+  	case 2: {
+  	fputs("0 keywords\n", stdout);
+  	return (int)0L;
+  	}
+  	case 3: {
+  	fputs("1 keyword\n", stdout);
+  	return (int)0L;
+  	}
+  	case 4: {
+  	fputs("0 keywords\n", stdout);
+  	return (int)0L;
+  	}
+  	case 5: {
+  	fputs("1 keyword\n", stdout);
+  	return (int)0L;
+  	}
+  	case 6: {
+  	fputs("0 keywords\n", stdout);
+  	return (int)0L;
+  	}
+  	case 7: {
+  	fputs("0 keywords\n", stdout);
+  	return (int)0L;
+  	}
+  	default: {
+  	fputs("0 keywords\n", stdout);
+  	return (int)0L;
+  	}
+  	}
   }
   

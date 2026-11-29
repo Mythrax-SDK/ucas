@@ -418,6 +418,9 @@ static struct mc_ob {
 	uint32_t csn[256], csframe[256];
 	uint64_t csval[256];
 	uint8_t csvaries[256], csagain[256];
+	/* functions of one string: the strings they were called with */
+	uint8_t sfn[OB_FNS];
+	int slmin[OB_FNS], slmax[OB_FNS], scmin[OB_FNS], scmax[OB_FNS];
 	/* arrays: the range of the integers stored in each */
 	uint32_t nar;
 	uint32_t asym[64];
@@ -834,7 +837,8 @@ mem_at(uint64_t a, uint32_t n, int wr, uint32_t at)
 		int k;
 		for (k = 0; k < OB.nstk; k++)
 			if ((wr == 1 && ob < OB.floor[k]) || (wr != 1 &&
-			    o->kind == MO_VAR && !o->ro && SM.kind[o->sym] == CS_GLOBAL))
+			    o->kind == MO_VAR && !o->ro && SM.kind[o->sym] == CS_GLOBAL &&
+			    M.gobj[o->sym] == ob))
 				OB.impure[OB.stk[k]] = 1;
 	}
 	if (wr == 1) {
@@ -2566,6 +2570,12 @@ builtin(uint32_t n, const char *name, struct mv *av, uint32_t *at_, int na)
 {
 	struct bbuf b = {0};
 
+	/* a call into the library: the call, the return, its setup (the
+	 * ctype functions and abs are inline) */
+	if (!strncmp(name, "str", 3) || !strncmp(name, "mem", 3) ||
+	    !strncmp(name, "ato", 3))
+		COST(5);
+
 	if (!strcmp(name, "printf") || !strcmp(name, "fprintf")) {
 		int fd = 1, f0 = 0, nc;
 		uint32_t l;
@@ -3022,6 +3032,49 @@ call_defined(uint32_t s, uint32_t fn, struct mv *av, uint32_t *at_, int na,
 			OB.calls[fi]++;
 			if (np > 4 || tcls(rt) != TC_INT)
 				OB.nonint[fi] = 1;
+			if (np == 1 && is_charptr(SM.ty[AM.lst[AM.c[fn]]]) &&
+			    tcls(rt) == TC_INT) {
+				/* its string, read without stopping the run */
+				uint64_t a = av[0].u;
+				uint32_t ob = AOBJ(a), off = AOFF(a), q;
+				int ok = a && ob < M.no && M.o[ob].kind != MO_DEAD &&
+				    M.o[ob].kind != MO_FUNC && !M.o[ob].opaque, cmin = 256,
+				    cmax = -1;
+				for (q = 0; ok; q++) {
+					uint8_t ch;
+					if (off + q >= M.o[ob].size ||
+					    !M.ini[M.o[ob].off + off + q]) {
+						ok = 0;
+						break;
+					}
+					ch = M.heap[M.o[ob].off + off + q];
+					if (!ch)
+						break;
+					cmin = ch < cmin ? ch : cmin;
+					cmax = ch > cmax ? ch : cmax;
+				}
+				if (!ok)
+					OB.sfn[fi] = 2;
+				else {
+					if (!OB.sfn[fi]) {
+						OB.sfn[fi] = 1;
+						OB.slmin[fi] = OB.slmax[fi] = (int)q;
+						OB.scmin[fi] = 256;
+						OB.scmax[fi] = -1;
+					}
+					if (OB.sfn[fi] == 1) {
+						OB.slmin[fi] = (int)q < OB.slmin[fi] ? (int)q :
+						    OB.slmin[fi];
+						OB.slmax[fi] = (int)q > OB.slmax[fi] ? (int)q :
+						    OB.slmax[fi];
+						OB.scmin[fi] = cmin < OB.scmin[fi] ? cmin :
+						    OB.scmin[fi];
+						OB.scmax[fi] = cmax > OB.scmax[fi] ? cmax :
+						    OB.scmax[fi];
+					}
+				}
+			} else if (np >= 1)
+				OB.sfn[fi] = 2;
 			for (k = 0; k < np && k < 4; k++) {
 				uint32_t pt = SM.ty[AM.lst[AM.c[fn] + k]];
 				int64_t v;

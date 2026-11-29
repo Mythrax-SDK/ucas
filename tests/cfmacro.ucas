@@ -36,3 +36,8 @@ c optimize cfront/macro7.c nofile trace
 # particles: an array of structures used field by field becomes one array
 # per field, then the arrays narrow to the ranges their values stay in
 c optimize cfront/macro8.c nofile contract cfront/macro8.ucm trace macro
+#
+# a keyword table searched by strcmp: the lookup rebuilt over the strings
+# it was called with (a decision tree over their characters), the
+# original for any other string
+c optimize cfront/macro9.c nofile contract cfront/macro9.ucm trace macro

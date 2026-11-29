@@ -991,6 +991,9 @@ no:
 
 /* ---- resynthesise: a pure function rebuilt by the macro synthesis ---- */
 
+static const struct mc_input *resynth_in;	/* resynth2's inputs, else
+						 * integer boxes */
+
 /* the range of an integer type, when it has at most 65536 values */
 static int
 type_box(uint32_t t, int64_t *lo, int64_t *hi)
@@ -1040,15 +1043,20 @@ resynth2(const char *src, const char *path, const struct cf_opts *o,
 	cc->nent = 1;
 	snprintf(cc->ent[0], sizeof cc->ent[0], "%s", fname);
 	cc->nin = 0;
-	for (k = 0; k < np; k++) {
-		memset(&cc->in[k], 0, sizeof cc->in[k]);
-		snprintf(cc->in[k].name, sizeof cc->in[k].name, "%s", pnames[k]);
-		cc->in[k].kind = MI_INT;
-		cc->in[k].lo = lo[k];
-		cc->in[k].hi = hi[k];
-		cc->in[k].argv = -1;
-		cc->nin++;
-	}
+	if (resynth_in) {
+		/* given inputs (a string) */
+		for (k = 0; k < np; k++)
+			cc->in[cc->nin++] = resynth_in[k];
+	} else
+		for (k = 0; k < np; k++) {
+			memset(&cc->in[k], 0, sizeof cc->in[k]);
+			snprintf(cc->in[k].name, sizeof cc->in[k].name, "%s", pnames[k]);
+			cc->in[k].kind = MI_INT;
+			cc->in[k].lo = lo[k];
+			cc->in[k].hi = hi[k];
+			cc->in[k].argv = -1;
+			cc->nin++;
+		}
 	cc->points = 65536;
 	memset(&P, 0, sizeof P);
 	memset(&EV, 0, sizeof EV);
@@ -1406,6 +1414,91 @@ prop_soa(const char *src, uint32_t s, struct arch_cand *cd)
 	return 1;
 }
 
+/* ---- dispatch: a function of one string, rebuilt over the strings it
+ * was given, the original outside them ---- */
+
+static const char mc_inbox[] =
+    "#ifndef UCAS_MACRO_INBOX\n#define UCAS_MACRO_INBOX\n"
+    "static int ucas_m_inbox(const char *s, int lmin, int lmax, int clo, "
+    "int chi)\n{\n\tint n = 0;\n\tfor (; s[n]; n++)\n"
+    "\t\tif (n >= lmax || (unsigned char)s[n] < clo || "
+    "(unsigned char)s[n] > chi)\n\t\t\treturn 0;\n"
+    "\treturn n >= lmin;\n}\n#endif\n";
+
+static int
+prop_dispatch(const char *src, const char *path, const struct cf_opts *o,
+    const struct mc_contract *c, int fi, struct arch_cand *cd)
+{
+	uint32_t s = OB.fsym[fi], fn = SM.decl[s], from, to, bf, bt, nt, i0, i1,
+	    ps;
+	const char *name = sym_str(SM.name[s]);
+	struct sbuf t1 = {0}, hdr = {0};
+	struct mc_input in;
+	char syn[96], orig[96], pn[64];
+	double cst;
+	char *res;
+	int lmin = OB.slmin[fi], lmax = OB.slmax[fi], clo = OB.scmin[fi],
+	    chi = OB.scmax[fi];
+
+	if (OB.sfn[fi] != 1 || OB.impure[fi] || AM.d[fn] != 1 ||
+	    !cf_span(M.u, fn, &from, &to) ||
+	    !cf_tspan(M.u, AM.t0[AM.a[fn]], AM.t0[AM.a[fn]], &bf, &bt))
+		return 0;
+	if (chi < clo) {
+		clo = 'a';
+		chi = 'a';	/* only empty strings */
+	}
+	memset(&in, 0, sizeof in);
+	ps = AM.lst[AM.c[fn]];
+	snprintf(pn, sizeof pn, "%s", sym_str(SM.name[ps]));
+	snprintf(in.name, sizeof in.name, "%s", pn);
+	in.kind = MI_STR;
+	in.lo = lmin;
+	in.hi = lmax;
+	in.clo = clo < 1 ? 1 : clo;
+	in.chi = chi;
+	in.argv = -1;
+	if (lmax > 16 || str_count(&in) > (uint64_t)c->points ||
+	    str_count(&in) < 2)
+		return 0;
+	for (nt = AM.t0[fn]; nt < AM.t0[AM.a[fn]]; nt++)
+		if (M.u->tk.kind[nt] == CK_ID && M.u->tk.sym[nt] == SM.name[s])
+			break;
+	if (nt == AM.t0[AM.a[fn]] || !tok_span(nt, &i0, &i1))
+		return 0;
+	snprintf(syn, sizeof syn, "ucas_syn_%s", name);
+	snprintf(orig, sizeof orig, "ucas_orig_%s", name);
+	if (func_named(syn) != NOTOK)
+		return 0;
+	/* the original twice, renamed, and the dispatcher under its name */
+	sb_printf(&hdr, "%.*s", (int)(bf - from), M.u->ftext[0] + from);
+	sb_printf(&t1, "%.*s", (int)from, src);
+	sb_puts(&t1, mc_inbox);
+	sb_printf(&t1, "%s%.*s%s%.*s\n", strstr(hdr.p, "static") ? "" :
+	    "static ", (int)(i0 - from), src + from, orig, (int)(to - i1), src + i1);
+	sb_printf(&t1, "%s%.*s%s%.*s\n", strstr(hdr.p, "static") ? "" :
+	    "static ", (int)(i0 - from), src + from, syn, (int)(to - i1), src + i1);
+	sb_printf(&t1, "%s{\n\tif (ucas_m_inbox(%s, %d, %d, %d, %d))\n"
+	    "\t\treturn %s(%s);\n\treturn %s(%s);\n}", hdr.p, pn, lmin, lmax,
+	    in.clo, in.chi, syn, pn, orig, pn);
+	sb_puts(&t1, src + to);
+	resynth_in = &in;
+	res = resynth(t1.p, path, o, c, syn, 1, NULL, NULL, NULL, &cst);
+	resynth_in = NULL;
+	free(t1.p);
+	free(hdr.p);
+	if (!res)
+		return 0;
+	cd->src = res;
+	cd->kind = 7;
+	cd->proved_all = 1;
+	snprintf(cd->what, sizeof cd->what, "dispatch: %s rebuilt over the "
+	    "strings of length %d..%d in [%d, %d] it was called with (exhaustive "
+	    "there), the original for any other", name, lmin, lmax, in.clo,
+	    in.chi);
+	return 1;
+}
+
 /* ---- the search ---- */
 
 /* c optimize on src, without the macro pass: its output */
@@ -1465,7 +1558,7 @@ arch_entry(const char *src, const char *path, const struct cf_opts *o,
 		double bc = best;
 		struct cf_unit u;
 		struct arch_enum en[8];
-		int nen;
+		int nen, disp[16], ndisp = 0;
 		char w2[300];
 		/* observe the current program */
 		if (arch_runall(cur, path, o, c, ename, 0, 1, &u, why,
@@ -1492,6 +1585,19 @@ arch_entry(const char *src, const char *path, const struct cf_opts *o,
 			memset(&cd[nc], 0, sizeof cd[nc]);
 			if (prop_hoist(cur, k, &cd[nc]))
 				nc++;
+		}
+		{
+			/* the dispatchers need the unit for a while: keep the
+			 * proposals' text apart from the observation's unit */
+			int f;
+			for (f = 0; f < OB.nfn && nc < OB_FNS + OB_SITES + 4; f++) {
+				if (OB.sfn[f] != 1 || OB.impure[f] ||
+				    !strncmp(sym_str(SM.name[OB.fsym[f]]), "ucas_", 5) ||
+				    !strcmp(sym_str(SM.name[OB.fsym[f]]), ename))
+					continue;
+				if (ndisp < 16)
+					disp[ndisp++] = f;
+			}
 		}
 		for (k = 0; k < (int)OB.nar && nc < OB_FNS + OB_SITES + 8; k++) {
 			memset(&cd[nc], 0, sizeof cd[nc]);
@@ -1557,6 +1663,15 @@ arch_entry(const char *src, const char *path, const struct cf_opts *o,
 				rs[nrs].np = np;
 				rs[nrs].reenc = -1;
 				nrs++;
+			}
+			/* the dispatchers: each from the observed unit */
+			for (f = 0; f < ndisp && nc < OB_FNS + OB_SITES + 40; f++) {
+				char wq[300];
+				if (!prepare(&u, c, wq, sizeof wq))
+					break;
+				memset(&cd[nc], 0, sizeof cd[nc]);
+				if (prop_dispatch(cur, path, o, c, disp[f], &cd[nc]))
+					nc++;
 			}
 			cf_unit_free(&u);
 			for (f = 0; f < nrs; f++) {
