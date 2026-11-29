@@ -683,6 +683,8 @@ tcls(uint32_t t)
 	case CT_ARRAY: case CT_STRUCT: case CT_UNION: return TC_AGG;
 	case CT_FUNC: return TC_FUNC;
 	case CT_LDOUBLE: case CT_VEC: return TC_BAD;
+	case CT_SBITINT: case CT_UBITINT:	/* __int128 is not run */
+		return CT.size[t] > 8 ? TC_BAD : TC_INT;
 	default: return TC_INT;
 	}
 }

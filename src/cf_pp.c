@@ -77,7 +77,7 @@ static struct {
 	int depth;		/* include depth */
 	const char *err;
 	char errbuf[300];
-	int known_hdr;		/* bit set of preludes already included */
+	uint64_t known_hdr;	/* bit set of preludes already included */
 } PP;
 
 static uint32_t s_define, s_undef, s_include, s_if, s_ifdef, s_ifndef,
@@ -1184,7 +1184,8 @@ static const struct {
 	    "#define ULONG_MAX 18446744073709551615UL\n"
 	    "#define LLONG_MIN (-9223372036854775807LL-1)\n"
 	    "#define LLONG_MAX 9223372036854775807LL\n"
-	    "#define ULLONG_MAX 18446744073709551615ULL\n"},
+	    "#define ULLONG_MAX 18446744073709551615ULL\n"
+	    "#define PATH_MAX 4096\n"},
 	{"string.h",
 	    "#include <stddef.h>\n"
 	    "void *memcpy(void *restrict d, const void *restrict s, size_t n); "
@@ -1199,27 +1200,66 @@ static const struct {
 	    "int strncmp(const char *a, const char *b, size_t n); "
 	    "char *strncpy(char *restrict d, const char *restrict s, size_t n); "
 	    "char *strcat(char *restrict d, const char *restrict s); "
-	    "char *strrchr(const char *s, int c);\n"},
+	    "char *strrchr(const char *s, int c); "
+	    "char *strncat(char *restrict d, const char *restrict s, size_t n); "
+	    "char *strstr(const char *h, const char *n); "
+	    "size_t strspn(const char *s, const char *a); "
+	    "size_t strcspn(const char *s, const char *r); "
+	    "char *strpbrk(const char *s, const char *a); "
+	    "char *strtok(char *restrict s, const char *restrict d); "
+	    "char *strtok_r(char *restrict s, const char *restrict d, "
+	    "char **restrict save); "
+	    "char *strerror(int e); int strcoll(const char *a, const char *b); "
+	    "char *strdup(const char *s); char *strndup(const char *s, size_t n); "
+	    "size_t strnlen(const char *s, size_t n); "
+	    "void *memmem(const void *h, size_t hn, const void *n, size_t nn); "
+	    "char *strcasestr(const char *h, const char *n);\n"},
 	{"stdlib.h",
 	    "#include <stddef.h>\n"
 	    "void *malloc(size_t n); void *calloc(size_t n, size_t m); "
 	    "void *realloc(void *p, size_t n); void free(void *p); "
-	    "void abort(void); void exit(int s); int abs(int x); "
-	    "long labs(long x); int rand(void); int atoi(const char *s); "
-	    "long atol(const char *s); "
-	    "long strtol(const char *restrict s, char **restrict e, int b);\n"
-	    "#define EXIT_SUCCESS 0\n#define EXIT_FAILURE 1\n"},
+	    "void abort(void); void exit(int s); void _Exit(int s); "
+	    "int atexit(void (*f)(void)); int abs(int x); "
+	    "long labs(long x); long long llabs(long long x); "
+	    "int rand(void); void srand(unsigned s); int atoi(const char *s); "
+	    "long atol(const char *s); long long atoll(const char *s); "
+	    "double atof(const char *s); "
+	    "long strtol(const char *restrict s, char **restrict e, int b); "
+	    "unsigned long strtoul(const char *restrict s, char **restrict e, "
+	    "int b); "
+	    "long long strtoll(const char *restrict s, char **restrict e, int b); "
+	    "unsigned long long strtoull(const char *restrict s, "
+	    "char **restrict e, int b); "
+	    "double strtod(const char *restrict s, char **restrict e); "
+	    "float strtof(const char *restrict s, char **restrict e); "
+	    "long double strtold(const char *restrict s, char **restrict e); "
+	    "void qsort(void *b, size_t n, size_t sz, "
+	    "int (*cmp)(const void *, const void *)); "
+	    "void *bsearch(const void *k, const void *b, size_t n, size_t sz, "
+	    "int (*cmp)(const void *, const void *)); "
+	    "char *getenv(const char *name); "
+	    "int setenv(const char *name, const char *v, int over); "
+	    "int unsetenv(const char *name); int system(const char *cmd); "
+	    "char *realpath(const char *restrict p, char *restrict r); "
+	    "char *mkdtemp(char *t); int mkstemp(char *t); "
+	    "int mkstemps(char *t, int suffixlen);\n"
+	    "#define EXIT_SUCCESS 0\n#define EXIT_FAILURE 1\n"
+	    "#define RAND_MAX 2147483647\n"},
 	{"ctype.h",
 	    "int isdigit(int c); int isalpha(int c); int isalnum(int c); "
 	    "int isspace(int c); int isupper(int c); int islower(int c); "
 	    "int isxdigit(int c); int isprint(int c); int ispunct(int c); "
+	    "int iscntrl(int c); int isgraph(int c); int isblank(int c); "
 	    "int toupper(int c); int tolower(int c);\n"},
 	{"errno.h",
 	    "extern int errno;\n#define EDOM 33\n#define ERANGE 34\n"
-	    "#define EINVAL 22\n#define ENOMEM 12\n"},
+	    "#define EINVAL 22\n#define ENOMEM 12\n#define EINTR 4\n"
+	    "#define EAGAIN 11\n#define ENOENT 2\n#define EEXIST 17\n"
+	    "#define EPIPE 32\n#define EACCES 13\n"},
 	{"stdio.h",
-	    "#include <stddef.h>\n"
-	    "typedef struct __FILE FILE; extern FILE *stdout, *stderr; "
+	    "#include <stddef.h>\n#include <stdarg.h>\n"
+	    "typedef struct __FILE FILE; typedef long fpos_t; "
+	    "extern FILE *stdin, *stdout, *stderr; "
 	    "int printf(const char *restrict f, ...); "
 	    "int fprintf(FILE *restrict o, const char *restrict f, ...); "
 	    "int puts(const char *s); int putchar(int c); "
@@ -1229,20 +1269,145 @@ static const struct {
 	    "FILE *restrict o); "
 	    "int sprintf(char *restrict d, const char *restrict f, ...); "
 	    "int snprintf(char *restrict d, size_t n, const char *restrict f, "
-	    "...);\n"},
+	    "...); "
+	    "int vprintf(const char *restrict f, va_list a); "
+	    "int vfprintf(FILE *restrict o, const char *restrict f, va_list a); "
+	    "int vsprintf(char *restrict d, const char *restrict f, va_list a); "
+	    "int vsnprintf(char *restrict d, size_t n, const char *restrict f, "
+	    "va_list a); "
+	    "int scanf(const char *restrict f, ...); "
+	    "int fscanf(FILE *restrict i, const char *restrict f, ...); "
+	    "int sscanf(const char *restrict s, const char *restrict f, ...); "
+	    "FILE *fopen(const char *restrict p, const char *restrict m); "
+	    "FILE *freopen(const char *restrict p, const char *restrict m, "
+	    "FILE *restrict f); "
+	    "FILE *fdopen(int fd, const char *m); int fclose(FILE *f); "
+	    "int fflush(FILE *f); "
+	    "size_t fread(void *restrict p, size_t s, size_t n, "
+	    "FILE *restrict f); "
+	    "int fgetc(FILE *f); int getc(FILE *f); int getchar(void); "
+	    "int ungetc(int c, FILE *f); "
+	    "char *fgets(char *restrict s, int n, FILE *restrict f); "
+	    "int fseek(FILE *f, long o, int w); long ftell(FILE *f); "
+	    "void rewind(FILE *f); int feof(FILE *f); int ferror(FILE *f); "
+	    "void clearerr(FILE *f); int fileno(FILE *f); "
+	    "void perror(const char *s); "
+	    "int setvbuf(FILE *restrict f, char *restrict b, int m, size_t n); "
+	    "FILE *tmpfile(void); int remove(const char *p); "
+	    "int rename(const char *a, const char *b); "
+	    "FILE *popen(const char *c, const char *m); int pclose(FILE *f); "
+	    "FILE *open_memstream(char **p, size_t *n); "
+	    "FILE *fmemopen(void *restrict b, size_t n, "
+	    "const char *restrict m);\n"
+	    "#define EOF (-1)\n#define BUFSIZ 8192\n#define SEEK_SET 0\n"
+	    "#define SEEK_CUR 1\n#define SEEK_END 2\n#define _IOFBF 0\n"
+	    "#define _IOLBF 1\n#define _IONBF 2\n"},
 	{"math.h",
-	    "double sqrt(double); float sqrtf(float); double fabs(double); "
-	    "float fabsf(float); double floor(double); float floorf(float); "
-	    "double ceil(double); float ceilf(float); double sin(double); "
-	    "double cos(double); double exp(double); double log(double); "
-	    "float sinf(float); float cosf(float); float expf(float); "
-	    "float logf(float); double pow(double, double); "
-	    "float powf(float, float); double fmin(double, double); "
-	    "double fmax(double, double); float fminf(float, float); "
-	    "float fmaxf(float, float); double fma(double, double, double); "
-	    "float fmaf(float, float, float); double round(double); "
-	    "float roundf(float); double trunc(double); "
-	    "float truncf(float);\n"},
+	    "double sqrt(double x); float sqrtf(float x); "
+	    "long double sqrtl(long double x); double fabs(double x); "
+	    "float fabsf(float x); long double fabsl(long double x); "
+	    "double floor(double x); float floorf(float x); "
+	    "long double floorl(long double x); double ceil(double x); "
+	    "float ceilf(float x); long double ceill(long double x); "
+	    "double sin(double x); float sinf(float x); "
+	    "long double sinl(long double x); double cos(double x); "
+	    "float cosf(float x); long double cosl(long double x); "
+	    "double tan(double x); float tanf(float x); "
+	    "long double tanl(long double x); double asin(double x); "
+	    "float asinf(float x); long double asinl(long double x); "
+	    "double acos(double x); float acosf(float x); "
+	    "long double acosl(long double x); double atan(double x); "
+	    "float atanf(float x); long double atanl(long double x); "
+	    "double sinh(double x); float sinhf(float x); "
+	    "long double sinhl(long double x); double cosh(double x); "
+	    "float coshf(float x); long double coshl(long double x); "
+	    "double tanh(double x); float tanhf(float x); "
+	    "long double tanhl(long double x); double asinh(double x); "
+	    "float asinhf(float x); long double asinhl(long double x); "
+	    "double acosh(double x); float acoshf(float x); "
+	    "long double acoshl(long double x); double atanh(double x); "
+	    "float atanhf(float x); long double atanhl(long double x); "
+	    "double exp(double x); float expf(float x); "
+	    "long double expl(long double x); double exp2(double x); "
+	    "float exp2f(float x); long double exp2l(long double x); "
+	    "double expm1(double x); float expm1f(float x); "
+	    "long double expm1l(long double x); double log(double x); "
+	    "float logf(float x); long double logl(long double x); "
+	    "double log10(double x); float log10f(float x); "
+	    "long double log10l(long double x); double log2(double x); "
+	    "float log2f(float x); long double log2l(long double x); "
+	    "double log1p(double x); float log1pf(float x); "
+	    "long double log1pl(long double x); double logb(double x); "
+	    "float logbf(float x); long double logbl(long double x); "
+	    "double cbrt(double x); float cbrtf(float x); "
+	    "long double cbrtl(long double x); double round(double x); "
+	    "float roundf(float x); long double roundl(long double x); "
+	    "double trunc(double x); float truncf(float x); "
+	    "long double truncl(long double x); double rint(double x); "
+	    "float rintf(float x); long double rintl(long double x); "
+	    "double nearbyint(double x); float nearbyintf(float x); "
+	    "long double nearbyintl(long double x); double erf(double x); "
+	    "float erff(float x); long double erfl(long double x); "
+	    "double erfc(double x); float erfcf(float x); "
+	    "long double erfcl(long double x); double tgamma(double x); "
+	    "float tgammaf(float x); long double tgammal(long double x); "
+	    "double lgamma(double x); float lgammaf(float x); "
+	    "long double lgammal(long double x); "
+	    "double pow(double x, double y); float powf(float x, float y); "
+	    "long double powl(long double x, long double y); "
+	    "double fmin(double x, double y); float fminf(float x, float y); "
+	    "long double fminl(long double x, long double y); "
+	    "double fmax(double x, double y); float fmaxf(float x, float y); "
+	    "long double fmaxl(long double x, long double y); "
+	    "double fmod(double x, double y); float fmodf(float x, float y); "
+	    "long double fmodl(long double x, long double y); "
+	    "double atan2(double x, double y); float atan2f(float x, float y); "
+	    "long double atan2l(long double x, long double y); "
+	    "double hypot(double x, double y); float hypotf(float x, float y); "
+	    "long double hypotl(long double x, long double y); "
+	    "double copysign(double x, double y); "
+	    "float copysignf(float x, float y); "
+	    "long double copysignl(long double x, long double y); "
+	    "double nextafter(double x, double y); "
+	    "float nextafterf(float x, float y); "
+	    "long double nextafterl(long double x, long double y); "
+	    "double remainder(double x, double y); "
+	    "float remainderf(float x, float y); "
+	    "long double remainderl(long double x, long double y); "
+	    "double fdim(double x, double y); float fdimf(float x, float y); "
+	    "long double fdiml(long double x, long double y); "
+	    "double fma(double x, double y, double z); "
+	    "float fmaf(float x, float y, float z); "
+	    "long double fmal(long double x, long double y, long double z); "
+	    "double frexp(double x, int *e); float frexpf(float x, int *e); "
+	    "long double frexpl(long double x, int *e); "
+	    "double ldexp(double x, int e); float ldexpf(float x, int e); "
+	    "long double ldexpl(long double x, int e); "
+	    "double scalbn(double x, int e); float scalbnf(float x, int e); "
+	    "long double scalbnl(long double x, int e); "
+	    "double modf(double x, double *i); float modff(float x, float *i); "
+	    "long double modfl(long double x, long double *i); "
+	    "int ilogb(double x); int ilogbf(float x); "
+	    "int ilogbl(long double x); long lround(double x); "
+	    "long lroundf(float x); long lroundl(long double x); "
+	    "long long llround(double x); long long llroundf(float x); "
+	    "long long llroundl(long double x); long lrint(double x); "
+	    "long lrintf(float x); long lrintl(long double x); "
+	    "long long llrint(double x); long long llrintf(float x); "
+	    "long long llrintl(long double x); double nan(const char *t); "
+	    "float nanf(const char *t); long double nanl(const char *t); "
+	    "\n#define INFINITY (1e300 * 1e300)\n#define NAN (0.0 / 0.0)\n"
+	    "#define HUGE_VAL INFINITY\n#define HUGE_VALF ((float)INFINITY)\n"
+	    "#define M_E 2.7182818284590452354\n#define M_LN2 0.69314718055994530942\n"
+	    "#define M_LN10 2.30258509299404568402\n"
+	    "#define M_PI 3.14159265358979323846\n"
+	    "#define M_PI_2 1.57079632679489661923\n"
+	    "#define M_SQRT2 1.41421356237309504880\n"
+	    "#define isnan(x) ((x) != (x))\n"
+	    "#define isinf(x) ((x) == INFINITY || (x) == -INFINITY)\n"
+	    "#define isfinite(x) (!isnan(x) && !isinf(x))\n"
+	    "#define signbit(x) __cf_signbit((double)(x))\n"
+	    "int __cf_signbit(double x);\n"},
 	{"assert.h", "#define assert(e) ((void)0)\n"
 	    "#ifndef static_assert\n#define static_assert _Static_assert\n"
 	    "#endif\n"},
@@ -1265,9 +1430,170 @@ static const struct {
 	{"float.h",
 	    "#define FLT_MAX 3.40282347e+38F\n#define DBL_MAX 1.7976931348623157e+308\n"
 	    "#define FLT_EPSILON 1.19209290e-7F\n"
-	    "#define DBL_EPSILON 2.2204460492503131e-16\n"},
+	    "#define DBL_EPSILON 2.2204460492503131e-16\n"
+	    "#define FLT_MIN 1.17549435e-38F\n#define DBL_MIN 2.2250738585072014e-308\n"
+	    "#define FLT_MANT_DIG 24\n#define DBL_MANT_DIG 53\n"
+	    "#define LDBL_MANT_DIG 64\n#define FLT_DIG 6\n#define DBL_DIG 15\n"
+	    "#define LDBL_MAX 1.18973149535723176502e+4932L\n"
+	    "#define LDBL_MIN 3.36210314311209350626e-4932L\n"
+	    "#define LDBL_EPSILON 1.08420217248550443401e-19L\n"
+	    "#define FLT_RADIX 2\n#define FLT_EVAL_METHOD 0\n"},
+	/* x86-64 glibc's layouts and values: the sizes the code may take, the
+	 * calls it may make (none of them is modelled) */
+	{"setjmp.h",
+	    "typedef long jmp_buf[25]; typedef long sigjmp_buf[25]; "
+	    "int setjmp(jmp_buf e); _Noreturn void longjmp(jmp_buf e, int v); "
+	    "int _setjmp(jmp_buf e); _Noreturn void _longjmp(jmp_buf e, int v); "
+	    "int sigsetjmp(sigjmp_buf e, int m); "
+	    "_Noreturn void siglongjmp(sigjmp_buf e, int v);\n"},
+	{"stdarg.h",
+	    "typedef struct __cf_va_list { unsigned __gp, __fp; void *__o, *__r; "
+	    "} va_list[1]; "
+	    "void __cf_va_start(va_list a); void *__cf_va_arg(va_list a); "
+	    "void __cf_va_end(va_list a); void __cf_va_copy(va_list d, va_list s);\n"
+	    "#define va_start(a, last) __cf_va_start(a)\n"
+	    "#define va_arg(a, t) (*(t *)__cf_va_arg(a))\n"
+	    "#define va_end(a) __cf_va_end(a)\n"
+	    "#define va_copy(d, s) __cf_va_copy(d, s)\n"},
+	{"strings.h",
+	    "#include <stddef.h>\n"
+	    "int strcasecmp(const char *a, const char *b); "
+	    "int strncasecmp(const char *a, const char *b, size_t n); "
+	    "int ffs(int i);\n"},
+	{"sys/types.h",
+	    "#include <stddef.h>\n"
+	    "typedef long ssize_t; typedef long off_t; typedef int pid_t; "
+	    "typedef unsigned mode_t; typedef unsigned uid_t; typedef unsigned gid_t; "
+	    "typedef long time_t; typedef long clock_t; typedef int clockid_t; "
+	    "typedef long suseconds_t; typedef unsigned long dev_t; "
+	    "typedef unsigned long ino_t; typedef unsigned long nlink_t; "
+	    "typedef long blksize_t; typedef long blkcnt_t;\n"},
+	{"unistd.h",
+	    "#include <sys/types.h>\n"
+	    "ssize_t read(int fd, void *b, size_t n); "
+	    "ssize_t write(int fd, const void *b, size_t n); int close(int fd); "
+	    "off_t lseek(int fd, off_t o, int w); int pipe(int fd[2]); "
+	    "int dup(int fd); int dup2(int a, int b); pid_t fork(void); "
+	    "int execv(const char *p, char *const a[]); "
+	    "int execvp(const char *f, char *const a[]); "
+	    "_Noreturn void _exit(int s); pid_t getpid(void); "
+	    "int isatty(int fd); int access(const char *p, int m); "
+	    "int unlink(const char *p); int rmdir(const char *p); "
+	    "int chdir(const char *p); char *getcwd(char *b, size_t n); "
+	    "ssize_t readlink(const char *restrict p, char *restrict b, size_t n); "
+	    "unsigned sleep(unsigned s); long sysconf(int n);\n"
+	    "#define STDIN_FILENO 0\n#define STDOUT_FILENO 1\n"
+	    "#define STDERR_FILENO 2\n#define F_OK 0\n#define X_OK 1\n"
+	    "#define W_OK 2\n#define R_OK 4\n"},
+	{"time.h",
+	    "#include <sys/types.h>\n"
+	    "struct timespec { time_t tv_sec; long tv_nsec; }; "
+	    "struct tm { int tm_sec, tm_min, tm_hour, tm_mday, tm_mon, tm_year, "
+	    "tm_wday, tm_yday, tm_isdst; long tm_gmtoff; const char *tm_zone; }; "
+	    "clock_t clock(void); time_t time(time_t *t); "
+	    "int clock_gettime(clockid_t c, struct timespec *t); "
+	    "double difftime(time_t a, time_t b); "
+	    "int nanosleep(const struct timespec *r, struct timespec *rem); "
+	    "struct tm *localtime(const time_t *t); "
+	    "struct tm *gmtime(const time_t *t); "
+	    "size_t strftime(char *restrict s, size_t n, const char *restrict f, "
+	    "const struct tm *restrict t);\n"
+	    "#define CLOCKS_PER_SEC 1000000L\n#define CLOCK_REALTIME 0\n"
+	    "#define CLOCK_MONOTONIC 1\n#define CLOCK_PROCESS_CPUTIME_ID 2\n"
+	    "#define CLOCK_THREAD_CPUTIME_ID 3\n"},
+	{"signal.h",
+	    "#include <sys/types.h>\n"
+	    "typedef int sig_atomic_t; typedef void (*sighandler_t)(int); "
+	    "sighandler_t signal(int s, sighandler_t h); int raise(int s); "
+	    "int kill(pid_t p, int s);\n"
+	    "#define SIG_DFL ((sighandler_t)0)\n#define SIG_IGN ((sighandler_t)1)\n"
+	    "#define SIG_ERR ((sighandler_t)-1)\n#define SIGHUP 1\n#define SIGINT 2\n"
+	    "#define SIGQUIT 3\n#define SIGILL 4\n#define SIGTRAP 5\n#define SIGABRT 6\n"
+	    "#define SIGBUS 7\n#define SIGFPE 8\n#define SIGKILL 9\n"
+	    "#define SIGUSR1 10\n#define SIGSEGV 11\n#define SIGUSR2 12\n"
+	    "#define SIGPIPE 13\n#define SIGALRM 14\n#define SIGTERM 15\n"
+	    "#define SIGCHLD 17\n#define SIGXCPU 24\n#define SIGXFSZ 25\n"},
+	{"fcntl.h",
+	    "#include <sys/types.h>\n"
+	    "int open(const char *p, int f, ...); int fcntl(int fd, int c, ...);\n"
+	    "#define O_RDONLY 0\n#define O_WRONLY 1\n#define O_RDWR 2\n"
+	    "#define O_CREAT 0100\n#define O_EXCL 0200\n#define O_TRUNC 01000\n"
+	    "#define O_APPEND 02000\n#define O_NONBLOCK 04000\n"
+	    "#define O_CLOEXEC 02000000\n"},
+	{"sys/stat.h",
+	    "#include <time.h>\n"
+	    "struct stat { dev_t st_dev; ino_t st_ino; nlink_t st_nlink; "
+	    "mode_t st_mode; uid_t st_uid; gid_t st_gid; int __pad0; "
+	    "dev_t st_rdev; off_t st_size; blksize_t st_blksize; "
+	    "blkcnt_t st_blocks; struct timespec st_atim, st_mtim, st_ctim; "
+	    "long __unused[3]; }; "
+	    "int stat(const char *restrict p, struct stat *restrict b); "
+	    "int fstat(int fd, struct stat *b); int mkdir(const char *p, mode_t m); "
+	    "mode_t umask(mode_t m);\n"
+	    "#define S_IFMT 0170000\n#define S_IFDIR 0040000\n"
+	    "#define S_IFREG 0100000\n#define S_ISDIR(m) (((m) & S_IFMT) == S_IFDIR)\n"
+	    "#define S_ISREG(m) (((m) & S_IFMT) == S_IFREG)\n"
+	    "#define S_IRWXU 0700\n#define S_IRUSR 0400\n#define S_IWUSR 0200\n"
+	    "#define S_IXUSR 0100\n"},
+	{"sys/wait.h",
+	    "#include <sys/types.h>\n"
+	    "pid_t wait(int *s); pid_t waitpid(pid_t p, int *s, int o);\n"
+	    "#define WNOHANG 1\n#define WEXITSTATUS(s) (((s) & 0xff00) >> 8)\n"
+	    "#define WTERMSIG(s) ((s) & 0x7f)\n#define WIFEXITED(s) (WTERMSIG(s) == 0)\n"
+	    "#define WIFSIGNALED(s) (((signed char)(((s) & 0x7f) + 1) >> 1) > 0)\n"},
+	{"sys/mman.h",
+	    "#include <sys/types.h>\n"
+	    "void *mmap(void *a, size_t n, int p, int f, int fd, off_t o); "
+	    "int munmap(void *a, size_t n); int mprotect(void *a, size_t n, int p);\n"
+	    "#define PROT_NONE 0\n#define PROT_READ 1\n#define PROT_WRITE 2\n"
+	    "#define PROT_EXEC 4\n#define MAP_SHARED 1\n#define MAP_PRIVATE 2\n"
+	    "#define MAP_ANONYMOUS 0x20\n#define MAP_ANON MAP_ANONYMOUS\n"
+	    "#define MAP_FAILED ((void *)-1)\n"},
+	{"sys/resource.h",
+	    "#include <sys/types.h>\n"
+	    "typedef unsigned long rlim_t; "
+	    "struct rlimit { rlim_t rlim_cur, rlim_max; }; "
+	    "int getrlimit(int r, struct rlimit *l); "
+	    "int setrlimit(int r, const struct rlimit *l);\n"
+	    "#define RLIMIT_CPU 0\n#define RLIMIT_FSIZE 1\n#define RLIMIT_DATA 2\n"
+	    "#define RLIMIT_STACK 3\n#define RLIMIT_CORE 4\n#define RLIMIT_AS 9\n"
+	    "#define RLIM_INFINITY (~0UL)\n"},
+	{"poll.h",
+	    "struct pollfd { int fd; short events, revents; }; "
+	    "typedef unsigned long nfds_t; "
+	    "int poll(struct pollfd *f, nfds_t n, int t);\n"
+	    "#define POLLIN 1\n#define POLLPRI 2\n#define POLLOUT 4\n"
+	    "#define POLLERR 8\n#define POLLHUP 16\n#define POLLNVAL 32\n"},
+	{"dlfcn.h",
+	    "void *dlopen(const char *f, int m); void *dlsym(void *restrict h, "
+	    "const char *restrict s); int dlclose(void *h); char *dlerror(void);\n"
+	    "#define RTLD_LAZY 1\n#define RTLD_NOW 2\n#define RTLD_GLOBAL 0x100\n"
+	    "#define RTLD_NEXT ((void *)-1L)\n#define RTLD_DEFAULT ((void *)0)\n"},
+	{"sys/sysctl.h", "#include <stddef.h>\n"},
 	{NULL, NULL}
 };
+/* known_hdr has a bit for each */
+typedef char cf_preludes_fit[sizeof preludes / sizeof preludes[0] <= 65 ?
+    1 : -1];
+
+/* GNU's builtins that C code calls without a header, declared in every
+ * unit; the type-generic overflow checks take any arguments */
+static const char builtins_text[] =
+    "int __builtin_popcount(unsigned x); int __builtin_popcountl(unsigned long x); "
+    "int __builtin_popcountll(unsigned long long x); "
+    "int __builtin_clz(unsigned x); int __builtin_clzl(unsigned long x); "
+    "int __builtin_clzll(unsigned long long x); "
+    "int __builtin_ctz(unsigned x); int __builtin_ctzl(unsigned long x); "
+    "int __builtin_ctzll(unsigned long long x); "
+    "int __builtin_parity(unsigned x); int __builtin_parityll(unsigned long long x); "
+    "int __builtin_ffs(int x); int __builtin_ffsll(long long x); "
+    "unsigned short __builtin_bswap16(unsigned short x); "
+    "unsigned __builtin_bswap32(unsigned x); "
+    "unsigned long __builtin_bswap64(unsigned long x); "
+    "_Bool __builtin_add_overflow(); _Bool __builtin_sub_overflow(); "
+    "_Bool __builtin_mul_overflow(); typedef __int128 __int128_t; "
+    "typedef unsigned __int128 __uint128_t;\n"
+    "#define __builtin_expect(e, c) (e)\n";
 
 static void process(struct reader *r, struct ptbuf *out);
 
@@ -1353,9 +1679,9 @@ do_include(struct reader *r, struct ptok *t, uint32_t n, struct ptok *at,
 				sb_printf(&PP.u->includes, "#include <%s>\n", name);
 		for (k = 0; preludes[k].name; k++)
 			if (!strcmp(preludes[k].name, name)) {
-				if (PP.known_hdr & (1 << k))
+				if (PP.known_hdr & ((uint64_t)1 << k))
 					return;
-				PP.known_hdr |= 1 << k;
+				PP.known_hdr |= (uint64_t)1 << k;
 				include_text(r, name, preludes[k].text, 1, out);
 				return;
 			}
@@ -1768,8 +2094,9 @@ cf_preprocess(struct cf_unit *u, const char *path, const char *text,
 			if (tg->feat & CF_F(k))
 				predefine(cf_feat_macro(k), "1");
 	new_grp();
-	lex_file(0, &raw);
 	r.nf = 0;
+	include_text(&r, "<builtins>", builtins_text, 1, &out);
+	lex_file(0, &raw);
 	rd_push(&r, raw.t, raw.n, NULL, 1, 1);
 	process(&r, &out);
 	while (r.nf > 0)

@@ -1,0 +1,13 @@
+> c lower cfront/sys.c
+  basis_cap: not lowered: line 26: a memory access
+  fail: not lowered: line 29: the function does not return an integer or a float
+  guarded: not lowered: line 44: a call of setjmp (not defined in this file)
+  mulhi: not lowered: line 52: a value of type unsigned __int128 (only integer values are lowered)
+  low_bit: not lowered: line 55: a call of __builtin_ctz (not defined in this file)
+  ones: not lowered: line 56: a call of __builtin_popcountll (not defined in this file)
+  sum_fits: not lowered: line 57: a local of a non-integer type or whose address is taken (r)
+  seconds: not lowered: line 62: a local of a non-integer type or whose address is taken (ts)
+  same_word: not lowered: line 67: a parameter that is not an integer or a float (a)
+  hyp: not lowered: line 68: a call of hypot (not defined in this file)
+  tty: not lowered: line 69: a call of isatty (not defined in this file)
+  requires: unspecified evaluation order of two side-effecting operands (line 68, C11 6.5p3): the value may depend on an order C does not fix
