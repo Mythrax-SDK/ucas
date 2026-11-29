@@ -905,7 +905,7 @@ static void
 forms(const int64_t *xs)
 {
 	uint32_t i, D = F.P;
-	int64_t lo, maxy = 0, miny = 0;
+	int64_t lo;
 	int k, contiguous = 1;
 	const struct param *pp = &F.f.p[0];
 	nid x;
@@ -913,14 +913,9 @@ forms(const int64_t *xs)
 	if (F.f.np != 1 || F.sampled)
 		return;
 	lo = xs[0];
-	for (i = 0; i < D; i++) {
+	for (i = 0; i < D; i++)
 		if (xs[i] != lo + (int64_t)i)
 			contiguous = 0;
-		if (!i || F.y[i] > maxy)
-			maxy = F.y[i];
-		if (!i || F.y[i] < miny)
-			miny = F.y[i];
-	}
 	if (!contiguous) {
 		sparse_mulshift(xs);
 		return;
@@ -937,48 +932,14 @@ forms(const int64_t *xs)
 			    mk_index(mk_table(e, D), idx), "lookup table (baseline)");
 		free(e);
 	}
-	/*
-	 * packed constant: off + ((K >> x*k) & mask), entries stored minus
-	 * their minimum; the index is not rebased when the slots below lo
-	 * still fit in the constant.
-	 */
-	if (miny >= 0 || F.it.k != K_UINT) {
-		int64_t off = miny > 0 || F.it.k != K_UINT ? miny : 0;
-		int bits = bits_for((uint64_t)(maxy - off));
-		int rebase = lo != 0 && (uint64_t)bits * (uint64_t)(lo + D) > 64;
-		uint32_t slots = rebase ? D : (uint32_t)(lo + D);
-		if (lo >= 0 && (uint32_t)bits * slots <= 64 && D > 1) {
-			ty_t T = (uint32_t)bits * slots <= 32 ? TY(K_UINT, 32) :
-			    TY(K_UINT, 64);
-			uint64_t K = 0;
-			nid xi, sh, e;
-			int cost = op_cost_ty(O_SHR, T) + op_cost(O_AND) +
-			    (off ? op_cost(O_ADD) : 0);
-			for (i = 0; i < D; i++)
-				K |= (uint64_t)(F.y[i] - off) << ((i + (rebase ? 0 :
-				    (uint32_t)lo)) * (uint32_t)bits);
-			xi = mk_cast(T, mk_var(0, pp->name, pp->ty));
-			if (rebase) {
-				xi = mk_bin(O_SUB, xi, mk_const_i(T, lo));
-				cost += op_cost_ty(O_SUB, T);
-			}
-			if (bits == 1)
-				sh = xi;
-			else if (ispow2(bits)) {
-				sh = mk_bin(O_SHL, xi, mk_const_i(T, ilog2u((uint64_t)bits)));
-				cost += op_cost_ty(O_SHL, T);
-			} else {
-				sh = mk_bin(O_MUL, mk_const_i(T, bits), xi);
-				cost += op_cost_ty(O_MUL, T);
-			}
-			e = mk_bin(O_SHR, mk_const_i(T, (int64_t)K), sh);
-			e = mk_bin(O_AND, e, mk_const_i(T,
-			    (int64_t)((1ULL << bits) - 1)));
-			e = mk_cast(F.W, e);
-			if (off)
-				e = add_k(e, off);
-			add_match(M_FORM, cost, e, "packed table in one constant");
-		}
+	/* packed constant: ((C >> x*w) & mask) [+ the least value], in the
+	 * layout the model prices lowest (idrw_lut), priced as built */
+	if (D > 1) {
+		struct idrw_lut L;
+		nid e = idrw_lut(F.y, (int)D, lo, mk_var(0, pp->name, pp->ty),
+		    F.W, 64, &L);
+		if (e)
+			add_match(M_FORM, icost(e), e, "packed table in one constant");
 	}
 	/* polynomial of degree 2 or 3 with integer coefficients */
 	for (k = 2; k <= 3 && D > (uint32_t)k + 1; k++) {
@@ -1398,7 +1359,7 @@ with_rewrites(const struct func *f, nid root, struct pcand **c, int nc)
 	int nr = irw_cands(f, root, &r), i, cap = nc;
 
 	for (i = 0; i < nr; i++) {
-		if (r[i].nearmiss)
+		if (r[i].nearmiss || r[i].alt32)
 			continue;
 		*c = xrealloc(*c, (size_t)(cap + 1) * sizeof **c);
 		cap++;
@@ -1432,6 +1393,8 @@ rewrites(const struct func *f, int base)
 	for (i = 0; i < nr; i++) {
 		struct eqproof pr;
 		int cost = icost(r[i].e), bad;
+		if (r[i].alt32)
+			continue;
 		if (cost >= base) {
 			if (!r[i].nearmiss && !r[i].quiet)
 				printf("  derived, but not cheaper under %s (cost %d, as "

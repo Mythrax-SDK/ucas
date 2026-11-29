@@ -363,75 +363,221 @@ values_text(struct sbuf *b, const struct mapv *m)
 	sb_printf(b, "] (evaluated at each of the %d)", m->K);
 }
 
-/* a table in one u32 constant, or a u64 one where it does not fit */
+/* ---- a table in one constant ---- */
+
+/* the operations e computes (casts and leaves are free) */
 static int
-map_lut(struct ivc *c, nid root, const struct mapv *m, struct irw **out,
-    int *cnt, int *cap)
+lut_ops(nid e)
 {
-	static const int widths[] = {1, 2, 4, 8, 16, 32};
-	ty_t t = m->t, T;
-	uint64_t span = (uint64_t)(m->vmax - m->vmin), C = 0, bmask;
-	int b = bits_for(span), bw = 0, i, direct, off, W;
+	int op = N.op[e];
 
-	nid idx, sh, r, to;
-	struct irw *rw;
-	char what[200], cond[200];
-	struct sbuf pf = {0};
-
-	for (W = 32; W <= 64 && !bw; W += 32) {
-		for (i = 0; i < 6 && !bw; i++)
-			if (widths[i] >= b && (int64_t)m->K * widths[i] <= W)
-				bw = widths[i];
-		if (!bw && (int64_t)m->K * b <= W)
-			bw = b;
-	}
-	if (!bw)
+	if (op == O_CONST || op == O_VAR)
 		return 0;
-	W -= 32;
-	T = TY(K_UINT, W);
-	direct = m->lo >= 0 && (m->hi + 1) * bw <= W;
-	off = direct ? (int)m->lo : 0;
-	bmask = bw == 64 ? ~0ULL : (1ULL << bw) - 1;
-	for (i = 0; i < m->K; i++)
-		C |= (uint64_t)(m->v[i] - m->vmin) << (bw * (i + off));
+	return (op != O_CAST) + (N.a[e] ? lut_ops(N.a[e]) : 0) +
+	    (N.b[e] ? lut_ops(N.b[e]) : 0);
+}
+
+/* one layout: entries less off, bw bits each, in a W-bit constant, the
+ * key itself the index when direct (else less lo); 0 when an entry does
+ * not read back */
+static nid
+lut_build(const int64_t *v, int K, int64_t lo, nid x, ty_t t, int64_t off,
+    int bw, int W, int direct, uint64_t *Cout)
+{
+	ty_t T = TY(K_UINT, W);
+	uint64_t C = 0, bmask = (1ULL << bw) - 1;
+	int base = direct ? (int)lo : 0, i;
+	nid idx, sh, r, to;
+
+	for (i = 0; i < K; i++)
+		C |= (uint64_t)(v[i] - off) << (bw * (i + base));
 	/* what is built is what is claimed: read every entry back */
-	for (i = 0; i < m->K; i++)
-		if ((int64_t)((C >> (bw * (i + off))) & bmask) + m->vmin !=
-		    m->v[i])
+	for (i = 0; i < K; i++)
+		if ((int64_t)((C >> (bw * (i + base))) & bmask) + off != v[i])
 			return 0;
-	idx = mk_cast(T, direct ? m->x : m->lo < 0 ? mk_bin(O_ADD, m->x,
-	    mk_const_i(N.ty[m->x], -m->lo)) : mk_bin(O_SUB, m->x,
-	    mk_const_i(N.ty[m->x], m->lo)));
+	idx = mk_cast(T, direct ? x : lo < 0 ? mk_bin(O_ADD, x,
+	    mk_const_i(N.ty[x], -lo)) : mk_bin(O_SUB, x, mk_const_i(N.ty[x],
+	    lo)));
 	sh = bw == 1 ? idx : pow2(bw) ? mk_bin(O_SHL, idx, mk_const_i(T,
 	    ilog2u((uint64_t)bw))) : mk_bin(O_MUL, idx, mk_const_i(T, bw));
 	r = mk_bin(O_SHR, mk_const_i(T, (int64_t)C), sh);
 	if (t == TY_BOOL)
 		to = mk_cast(t, r);	/* a bool is the low bit */
 	else {
-		to = mk_cast(t, mk_bin(O_AND, r, mk_const_i(T,
-		    (int64_t)bmask)));
-		if (m->vmin)
-			to = mk_bin(O_ADD, to, mk_const_i(t, m->vmin));
+		to = mk_cast(t, mk_bin(O_AND, r, mk_const_i(T, (int64_t)bmask)));
+		if (off)
+			to = mk_bin(O_ADD, to, mk_const_i(t, off));
 	}
+	*Cout = C;
+	return to;
+}
+
+/*
+ * K values in one constant, v[i] the value at x = lo + i, read by a shift
+ * and a mask: (C >> w*x) & (2^w - 1).  The layouts: the entries as they
+ * are (when none is negative) or less the least value, which is added
+ * back; w the fewest bits that hold them, or that rounded up to a power
+ * of two, so that the index is scaled by a shift and not a multiply; C a
+ * u32, or a u64 where a u32 cannot hold it; x itself the index (the slots
+ * below lo left empty) or x - lo.  Each is built, read back at every
+ * entry and priced under the active model; the cheapest is returned, on
+ * a tie the one with fewer operations, then the narrower constant, then
+ * the first tried.  L->alts lists the others with their prices.  C has
+ * at most maxw bits (32 or 64); 0 when no layout fits them.
+ */
+nid
+idrw_lut(const int64_t *v, int K, int64_t lo, nid x, ty_t t, int maxw,
+    struct idrw_lut *L)
+{
+	int64_t vmin, vmax, offs[2];
+	int noff, o, i, nl = 0, best = -1;
+	struct {
+		nid to;
+		uint64_t C;
+		int64_t off;
+		int bw, W, direct, ops;
+		float cost;
+	} lay[8];
+	struct sbuf alt = {0};
+	const struct model *md = model_active();
+
+	memset(L, 0, sizeof *L);
+	if (K < 2 || lo <= -(1LL << 31))
+		return 0;
+	vmin = vmax = v[0];
+	for (i = 1; i < K; i++) {
+		if (v[i] < vmin)
+			vmin = v[i];
+		if (v[i] > vmax)
+			vmax = v[i];
+	}
+	if (vmin == vmax)
+		return 0;
+	offs[0] = vmin;
+	noff = 1;
+	if (vmin > 0 && t != TY_BOOL)
+		offs[noff++] = 0;
+	for (o = 0; o < noff; o++) {
+		int b = bits_for((uint64_t)vmax - (uint64_t)offs[o]), ws[2], nw = 0, w;
+		/* the power of two at or above b, then b */
+		ws[nw++] = b == 1 ? 1 : 1 << bits_for((uint64_t)b - 1);
+		if (ws[0] != b)
+			ws[nw++] = b;
+		for (w = 0; w < nw; w++) {
+			int bw = ws[w], Wd = 0, Wr = 0, d;
+			if (bw > 32)
+				continue;
+			/* the narrowest constant each indexing fits; the key less
+			 * lo only where that is narrower than the key itself */
+			if (lo >= 0)
+				Wd = (lo + K) * bw <= 32 ? 32 : (lo + K) * bw <= maxw ?
+				    64 : 0;
+			if (lo != 0 && Wd != 32)
+				Wr = K * bw <= 32 ? 32 : K * bw <= maxw && !Wd ? 64 :
+				    0;
+			for (d = 1; d >= 0; d--) {
+				int W = d ? Wd : Wr;
+				nid to;
+				uint64_t C;
+				if (!W || nl == 8)
+					continue;
+				to = lut_build(v, K, lo, x, t, offs[o], bw, W, d, &C);
+				if (!to)
+					continue;
+				lay[nl].to = to;
+				lay[nl].C = C;
+				lay[nl].off = offs[o];
+				lay[nl].bw = bw;
+				lay[nl].W = W;
+				lay[nl].direct = d;
+				lay[nl].ops = lut_ops(to);
+				lay[nl].cost = fuse_expr_price(md, to, NULL);
+				if (best < 0 || lay[nl].cost < lay[best].cost ||
+				    (lay[nl].cost == lay[best].cost && (lay[nl].ops <
+				    lay[best].ops || (lay[nl].ops == lay[best].ops &&
+				    W < lay[best].W))))
+					best = nl;
+				nl++;
+			}
+		}
+	}
+	if (best < 0)
+		return 0;
+	for (i = 0; i < nl; i++)
+		if (i != best)
+			sb_printf(&alt, "%s%d-bit entries%s%s%s %g", alt.n ? ", " :
+			    "", lay[i].bw, lay[i].off ? " less the least value" :
+			    "", lay[i].W == 64 ? " in a u64" : "", lay[i].direct ?
+			    "" : " from lo", (double)lay[i].cost);
+	L->C = lay[best].C;
+	L->off = lay[best].off;
+	L->bw = lay[best].bw;
+	L->W = lay[best].W;
+	L->direct = lay[best].direct;
+	L->cost = lay[best].cost;
+	snprintf(L->alts, sizeof L->alts, "%s", sb_str(&alt));
+	free(alt.p);
+	return lay[best].to;
+}
+
+static int map_lut_w(struct ivc *c, nid root, const struct mapv *m, int maxw,
+    struct irw **out, int *cnt, int *cap);
+
+/*
+ * A map's values as a table in one constant (idrw_lut); where the
+ * cheapest is a u64, the cheapest u32 as well, for what writes 32-bit
+ * words only (simplify's SPIR-V).
+ */
+static int
+map_lut(struct ivc *c, nid root, const struct mapv *m, struct irw **out,
+    int *cnt, int *cap)
+{
+	int r = map_lut_w(c, root, m, 64, out, cnt, cap);
+
+	if (r == 64)
+		map_lut_w(c, root, m, 32, out, cnt, cap);
+	return r != 0;
+}
+
+/* the cheapest within maxw bits: the constant's width, 0 none */
+static int
+map_lut_w(struct ivc *c, nid root, const struct mapv *m, int maxw,
+    struct irw **out, int *cnt, int *cap)
+{
+	ty_t t = m->t;
+	struct idrw_lut L;
+	nid to = idrw_lut(m->v, m->K, m->lo, m->x, t, maxw, &L);
+	struct irw *rw;
+	char what[200], cond[200];
+	struct sbuf pf = {0};
+	int bw = L.bw;
+
+	if (!to)
+		return 0;
 	snprintf(what, sizeof what, "the map %s of %s as a table in one "
 	    "%sconstant (%d entries of %d bit%s)", sstr(m->from), sstr(m->key),
-	    W == 64 ? "u64 " : "", m->K, bw, bw > 1 ? "s" : "");
+	    L.W == 64 ? "u64 " : "", m->K, bw, bw > 1 ? "s" : "");
 	snprintf(cond, sizeof cond, "%s in [%lld, %lld] (%s)", sstr(m->key),
 	    (long long)m->lo, (long long)m->hi, m->why);
 	values_text(&pf, m);
 	sb_printf(&pf, "\nbits [%d*i, %d*i + %d) of 0x%llx hold the value at "
 	    "%s = %s%s: shifting right by %s%s%s reads it", bw, bw, bw,
-	    (unsigned long long)C, sstr(m->key), direct ? "i" : "lo + i",
-	    m->vmin ? ", less the least value" : "", bw > 1 ? "that many "
-	    "bits times " : "", direct ? sstr(m->key) : "the offset from lo",
+	    (unsigned long long)L.C, sstr(m->key), L.direct ? "i" : "lo + i",
+	    L.off ? ", less the least value" : "", bw > 1 ? "that many "
+	    "bits times " : "", L.direct ? sstr(m->key) : "the offset from lo",
 	    t == TY_BOOL ? " and taking the low bit" : " and masking");
+	if (L.alts[0])
+		sb_printf(&pf, "\nthe read costs %g under %s, the other layouts: "
+		    "%s", (double)L.cost, sym_str(model_active()->name), L.alts);
 	if (m->key != m->x)
 		to = xreplace(to, m->x, m->key);
 	rw = irw_add(out, cnt, cap, root, m->from, to, what, cond, sb_str(&pf), 1);
-	if (rw)
+	if (rw) {
 		rw->derived = 1;
+		rw->alt32 = maxw == 32;
+	}
 	free(pf.p);
-	return 1;
+	return L.W;
 }
 
 /*

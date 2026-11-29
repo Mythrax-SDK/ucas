@@ -1,0 +1,132 @@
+> use gt1030
+cost model: gt1030
+> liz(c: u32) = (c & 7) == 3 ? 3 : ((c & 7) == 2 ? 5 : 1)
+> cost liz
+cost of liz under gt1030: 9 (5 operations, shared subterms counted once)
+  logic            1 x 1     = 1
+  cmp              2 x 2.375 = 4.75
+  select           2 x 1.625 = 3.25
+  ?: on c & 7 == 2  (arms cost 0 and 0)
+      select: +1.625   uniform branch: +6.25   divergent branch: +20.625
+      expected branch: +20.3939   (P(true) = 0.1211 over a sample of 4096 points; 32 independent lanes split with probability 1 - p^32 - (1 - p)^32 = 0.9839)
+      -> select (condition varies per invocation; mark parameters 'uniform' if it does not)
+  ?: on c & 7 == 3  (arms cost 0 and 4)
+      select: +1.625   uniform branch: +6.25   divergent branch: +20.625
+      expected branch: +20.3289   (P(true) = 0.1143 over a sample of 4096 points; 32 independent lanes split with probability 1 - p^32 - (1 - p)^32 = 0.9794)
+      -> select (condition varies per invocation; mark parameters 'uniform' if it does not)
+  estimate with the best form per ?: : 9
+> find liz 1
+  note: the result is int: searching in u32
+find liz: 1024 points (sampled; matches verified on the whole domain), computing in u32, costs from gt1030
+  rewrites the model prices lower (each derived, with what it holds under):
+  cost 6   int(0x11113511 >> ((c & 7) << 2) & 15)   the map c & 7 == 3 ? 3 : c & 7 == 2 ? 5 : 1 of c & 7 as a table in one constant (8 entries of 4 bits) (derived; checked by SAT)
+      holds where c & 7 in [0, 7] (interval arithmetic over the parameters' ranges)
+      c & 7 == 3 ? 3 : c & 7 == 2 ? 5 : 1 at c & 7 = 0..7 is [1, 1, 5, 3, 1, 1, 1, 1] (evaluated at each of the 8)
+      bits [4*i, 4*i + 4) of 0x11113511 hold the value at c & 7 = i: shifting right by that many bits times c & 7 and masking reads it
+      the read costs 5 under gt1030, the other layouts: 4-bit entries less the least value 6, 3-bit entries less the least value 7, 3-bit entries 6
+  nothing new up to cost 3 (term bank full)
+  [searched every term up to cost 3: 16384 distinct columns, bank full; 'more' continues]
+> liz4(c: u32) = int(0x11113511 >> ((c & 7) << 2) & 15)
+> liz3(c: u32) = int(0x249749 >> ((c & 7)*3) & 7)
+> equiv liz liz4
+liz and liz4 are equal on the domain of liz (proved by SAT: 54 AIG nodes, 2 conflicts)
+> equiv liz liz3
+liz and liz3 are equal on the domain of liz (proved by SAT: 185 AIG nodes, 14 conflicts)
+> lizm(m: u32 in 0..7) = m == 3 ? 3 : (m == 2 ? 5 : 1)
+> find lizm 3
+  note: the result is int: searching in u32
+find lizm: 8 points, computing in u32, costs from gt1030
+  rewrites the model prices lower (each derived, with what it holds under):
+  cost 5   int(0x11113511 >> (m << 2) & 15)         the map m == 3 ? 3 : m == 2 ? 5 : 1 of m as a table in one constant (8 entries of 4 bits) (derived; checked on every point)
+      holds where m in [0, 7] (its range)
+      m == 3 ? 3 : m == 2 ? 5 : 1 at m = 0..7 is [1, 1, 5, 3, 1, 1, 1, 1] (evaluated at each of the 8)
+      bits [4*i, 4*i + 4) of 0x11113511 hold the value at m = i: shifting right by that many bits times m and masking reads it
+      the read costs 5 under gt1030, the other layouts: 4-bit entries less the least value 6, 3-bit entries less the least value 7, 3-bit entries 6
+  cost 5   0x11113511 >> (m << 2) & 15              packed table in one constant
+  cost 5   2(m & 8 >> m) + 1                        affine fit
+  cost 7   [1, 1, 5, 3, 1, 1, 1, 1][m]              lookup table (baseline)
+  [searched every term up to cost 5: 2097152 distinct columns, bank full; 'more' continues]
+> k5(c: u32) = (c % 5) == 0 ? 6 : ((c % 5) == 1 ? 2 : ((c % 5) == 2 ? 7 : ((c % 5) == 3 ? 4 : 5)))
+> find k5 1
+  note: the result is int: searching in u32
+find k5: 1024 points (sampled; matches verified on the whole domain), computing in u32, costs from gt1030
+  derived, but not cheaper under gt1030 (cost 33, as written 30): the divisibility test c % 5 == 3 as a multiply and a compare
+  derived, but not cheaper under gt1030 (cost 33, as written 30): the divisibility test c % 5 == 2 as a multiply and a compare
+  derived, but not cheaper under gt1030 (cost 33, as written 30): the divisibility test c % 5 == 1 as a multiply and a compare
+  derived, but not cheaper under gt1030 (cost 33, as written 30): the divisibility test c % 5 == 0 as a multiply and a compare
+  rewrites the model prices lower (each derived, with what it holds under):
+  cost 19  int(0x54726 >> (c % 5 << 2) & 15)        the map c % 5 == 0 ? 6 : c % 5 == 1 ? 2 : c % 5 == 2 ? 7 : c % 5 == … (9 more characters) of c % 5 as a table in one constant (5 entries of 4 bits) (derived; checked by SAT)
+      holds where c % 5 in [0, 4] (interval arithmetic over the parameters' ranges)
+      c % 5 == 0 ? 6 : c % 5 == 1 ? 2 : c % 5 == 2 ? 7 : c % 5 == … (9 more characters) at c % 5 = 0..4 is [6, 2, 7, 4, 5] (evaluated at each of the 5)
+      bits [4*i, 4*i + 4) of 0x54726 hold the value at c % 5 = i: shifting right by that many bits times c % 5 and masking reads it
+      the read costs 5 under gt1030, the other layouts: 4-bit entries less the least value 6, 3-bit entries less the least value 7, 3-bit entries 6
+  nothing new up to cost 3 (term bank full)
+  [searched every term up to cost 3: 16384 distinct columns, bank full; 'more' continues]
+> model mulcheap : gt1030 { imul: 1 }
+> use mulcheap
+cost model: mulcheap
+> find k5 1
+  note: the result is int: searching in u32
+find k5: 1024 points (sampled; matches verified on the whole domain), computing in u32, costs from mulcheap
+  derived, but not cheaper under mulcheap (cost 31, as written 30): the divisibility test c % 5 == 3 as a multiply and a compare
+  derived, but not cheaper under mulcheap (cost 31, as written 30): the divisibility test c % 5 == 2 as a multiply and a compare
+  derived, but not cheaper under mulcheap (cost 31, as written 30): the divisibility test c % 5 == 1 as a multiply and a compare
+  derived, but not cheaper under mulcheap (cost 31, as written 30): the divisibility test c % 5 == 0 as a multiply and a compare
+  rewrites the model prices lower (each derived, with what it holds under):
+  cost 18  int(0x59d6 >> 3(c % 5) & 7)              the map c % 5 == 0 ? 6 : c % 5 == 1 ? 2 : c % 5 == 2 ? 7 : c % 5 == … (9 more characters) of c % 5 as a table in one constant (5 entries of 3 bits) (derived; checked by SAT)
+      holds where c % 5 in [0, 4] (interval arithmetic over the parameters' ranges)
+      c % 5 == 0 ? 6 : c % 5 == 1 ? 2 : c % 5 == 2 ? 7 : c % 5 == … (9 more characters) at c % 5 = 0..4 is [6, 2, 7, 4, 5] (evaluated at each of the 5)
+      bits [3*i, 3*i + 3) of 0x59d6 hold the value at c % 5 = i: shifting right by that many bits times c % 5 and masking reads it
+      the read costs 4 under mulcheap, the other layouts: 4-bit entries less the least value 6, 3-bit entries less the least value 5, 4-bit entries 5
+  nothing new up to cost 3 (term bank full)
+  [searched every term up to cost 3: 16384 distinct columns, bank full; 'more' continues]
+> use gt1030
+cost model: gt1030
+> k10(c: u32) = (c % 10) == 0 ? 6 : ((c % 10) == 1 ? 2 : ((c % 10) == 7 ? 7 : ((c % 10) == 3 ? 4 : 5)))
+> find k10 1
+  note: the result is int: searching in u32
+find k10: 1024 points (sampled; matches verified on the whole domain), computing in u32, costs from gt1030
+  derived, but not cheaper under gt1030 (cost 38, as written 30): the divisibility test c % 10 == 3 as a multiply, a rotation and a compare
+  derived, but not cheaper under gt1030 (cost 38, as written 30): the divisibility test c % 10 == 7 as a multiply, a rotation and a compare
+  derived, but not cheaper under gt1030 (cost 38, as written 30): the divisibility test c % 10 == 1 as a multiply, a rotation and a compare
+  derived, but not cheaper under gt1030 (cost 38, as written 30): the divisibility test c % 10 == 0 as a multiply, a rotation and a compare
+  rewrites the model prices lower (each derived, with what it holds under):
+  cost 19  int(0x5575554526 >> (u64(c % 10) << 2) & 15) the map c % 10 == 0 ? 6 : c % 10 == 1 ? 2 : c % 10 == 7 ? 7 : c % 10… (13 more characters) of c % 10 as a table in one u64 constant (10 entries of 4 bits) (derived; checked by SAT)
+      holds where c % 10 in [0, 9] (interval arithmetic over the parameters' ranges)
+      c % 10 == 0 ? 6 : c % 10 == 1 ? 2 : c % 10 == 7 ? 7 : c % 10… (13 more characters) at c % 10 = 0..9 is [6, 2, 5, 4, 5, 5, 5, 7, 5, 5] (evaluated at each of the 10)
+      bits [4*i, 4*i + 4) of 0x5575554526 hold the value at c % 10 = i: shifting right by that many bits times c % 10 and masking reads it
+      the read costs 5 under gt1030, the other layouts: 4-bit entries less the least value in a u64 6, 3-bit entries less the least value 7, 3-bit entries 6
+  nothing new up to cost 3 (term bank full)
+  [searched every term up to cost 3: 16384 distinct columns, bank full; 'more' continues]
+> model dear64 : gt1030 { shift64: 6 }
+> use dear64
+cost model: dear64
+> find k10 1
+  note: the result is int: searching in u32
+find k10: 1024 points (sampled; matches verified on the whole domain), computing in u32, costs from dear64
+  derived, but not cheaper under dear64 (cost 38, as written 30): the divisibility test c % 10 == 3 as a multiply, a rotation and a compare
+  derived, but not cheaper under dear64 (cost 38, as written 30): the divisibility test c % 10 == 7 as a multiply, a rotation and a compare
+  derived, but not cheaper under dear64 (cost 38, as written 30): the divisibility test c % 10 == 1 as a multiply, a rotation and a compare
+  derived, but not cheaper under dear64 (cost 38, as written 30): the divisibility test c % 10 == 0 as a multiply, a rotation and a compare
+  rewrites the model prices lower (each derived, with what it holds under):
+  cost 20  int(0x2df6d956 >> 3(c % 10) & 7)         the map c % 10 == 0 ? 6 : c % 10 == 1 ? 2 : c % 10 == 7 ? 7 : c % 10… (13 more characters) of c % 10 as a table in one constant (10 entries of 3 bits) (derived; checked by SAT)
+      holds where c % 10 in [0, 9] (interval arithmetic over the parameters' ranges)
+      c % 10 == 0 ? 6 : c % 10 == 1 ? 2 : c % 10 == 7 ? 7 : c % 10… (13 more characters) at c % 10 = 0..9 is [6, 2, 5, 4, 5, 5, 5, 7, 5, 5] (evaluated at each of the 10)
+      bits [3*i, 3*i + 3) of 0x2df6d956 hold the value at c % 10 = i: shifting right by that many bits times c % 10 and masking reads it
+      the read costs 6 under dear64, the other layouts: 4-bit entries less the least value in a u64 14, 3-bit entries less the least value 7, 4-bit entries in a u64 13
+  nothing new up to cost 3 (term bank full)
+  [searched every term up to cost 3: 16384 distinct columns, bank full; 'more' continues]
+> use gt1030
+cost model: gt1030
+> nr(c: u32) = c == 3 ? 3 : (c == 2 ? 5 : 1)
+> find nr 1
+  note: the result is int: searching in u32
+find nr: 1024 points (sampled; matches verified on the whole domain), computing in u32, costs from gt1030
+  nothing new up to cost 3 (term bank full)
+  [searched every term up to cost 3: 16384 distinct columns, bank full; 'more' continues]
+> big(c: u32) = (c & 31) == 3 ? 3 : ((c & 31) == 2 ? 5 : ((c & 31) == 17 ? 6 : 1))
+> find big 1
+  note: the result is int: searching in u32
+find big: 1024 points (sampled; matches verified on the whole domain), computing in u32, costs from gt1030
+  nothing new up to cost 3 (term bank full)
+  [searched every term up to cost 3: 16384 distinct columns, bank full; 'more' continues]
