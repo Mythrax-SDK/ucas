@@ -1,0 +1,10 @@
+# cfront's find takes find's maps of one small-range value (src/find.c
+# find_cands, src/idrw.c): a select chain on choice & 7u as a table in
+# one constant, proved and priced on x86-64
+c optimize nofile
+```c
+unsigned want(unsigned choice) {
+  unsigned m = choice & 7u;
+  return m == 3u ? 3u : m == 2u ? 5u : 1u;
+}
+```
