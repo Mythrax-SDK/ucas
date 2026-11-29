@@ -418,6 +418,9 @@ int cf_is_macro(const struct cf_unit *u, uint32_t sym);
  * not between two digits), and its integer value up to *end */
 int cf_num_text(const char *s, size_t len, char *buf, size_t sz);
 uint64_t cf_num_value(const char *buf, char **end);
+/* added: C text preprocessed after the main file as the file
+ * "<contract>" (the macro rewrite's models); NULL: none */
+extern const char *cf_pp_tail;
 
 /* cf_parse.c: the parser and the type checker */
 int cf_parse(struct cf_unit *u);
@@ -594,6 +597,14 @@ struct cf_opts {
 	double ebudget;
 	double error;
 	long synth_steps;	/* sketches the synthesis may try per value */
+	/* added (the macro rewrite, cf_macro.c, macro.md): apply it
+	 * (macro), the contract's text (contract FILE), the domain's cap
+	 * (mpoints), and (internal) the entry's number */
+	int macro;
+	const char *contract;
+	long mpoints;
+	int macro_index;
+	int nomacro;		/* not even as a hint */
 };
 
 /* the bridge's engines (option engines all|find,gates,...) */
@@ -618,6 +629,62 @@ struct cf_result {
 };
 int cf_optimize(struct cf_unit *u, const struct cf_opts *o,
     struct cf_result *r);
+
+/*
+ * The macro rewrite (cf_macro.c, macro.md): an entry (main, or a
+ * function the contract names) replaced by a program built from its
+ * traces on every input the contract allows, validated by running it
+ * on all of them.  cf_macro fills up to max results (one per entry)
+ * and returns how many.
+ */
+struct cf_macro {
+	int ok;
+	char entry[64];
+	int line;
+	char why[400];		/* !ok: why not */
+	int contract_error, no_entry;
+	char *text;		/* the whole file with this entry replaced */
+	char *func;		/* the entry's new text (tables first) */
+	uint32_t from, to;	/* the entry's span in the main file */
+	char *summary;		/* what it is */
+	char *example;		/* one input and its trace */
+	double cost0, cost1;	/* mean cycles per run on the target */
+	double costn;		/* c optimize's output (cf_macro_baseline),
+				 * or cost0 when it cannot be run */
+	int baseline;
+	long points, nub, nnoerr;
+	char *ub_example, *noerr_example;
+};
+int cf_macro(const char *src, const char *path, const struct cf_opts *o,
+    struct cf_macro *r, int max);
+void cf_macro_free(struct cf_macro *r, int n);
+/* the program c optimize made without the macro rewrite: priced with
+ * the same meter (NULL: none) */
+extern const char *cf_macro_baseline;
+int cf_contract_tail(const char *text, struct sbuf *tail, char *err,
+    size_t n);
+
+/*
+ * Architecture rewrites (cf_arch.inc): the program kept, its structure
+ * changed (functions as tables, enums re-encoded, heap objects in their
+ * frame), each validated over the contract or proved for every input,
+ * applied greedily while the meter says it pays.
+ */
+struct cf_arch {
+	int ok;
+	char entry[64];
+	char why[400];
+	char *steps;		/* the rewrites applied, "; " between */
+	int nsteps;
+	char *text;		/* the rewritten source */
+	char *out;		/* c optimize's output of it */
+	double cost0, cost1;	/* mean cycles per run: the original, out */
+	double costn;		/* c optimize's own output (cf_macro_baseline) */
+	long points;
+};
+int cf_arch(const char *src, const char *path, const struct cf_opts *o,
+    struct cf_arch *r, int max);
+void cf_arch_free(struct cf_arch *r, int n);
 void cf_result_free(struct cf_result *r);
 
 /* for the bridge: the run's options, a rewrite record, a replacement of

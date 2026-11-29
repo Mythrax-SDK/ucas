@@ -1,0 +1,1419 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/*
+ * cfront: architecture rewrites (macro.md, "Architecture rewrites").
+ * Included by cf_macro.c: it drives the same interpreter.
+ *
+ * The macro rewrite replaces a whole entry by its traces; these keep
+ * the program and change how it is built: how its data is represented,
+ * where its memory lives, which of its functions are computations and
+ * which are lookups.  Each is a source-to-source rewrite proposed from
+ * what the runs observed (the interpreter's OB hooks), then validated
+ * like the macro rewrite (every input of the contract, the traces
+ * compared) or, where noted, proved for every input, and priced with
+ * the same meter; the cheapest ones are applied, one after another,
+ * while each pays (a greedy search over rewrites, as superoptimizers
+ * search over instruction sequences: H. Massalin, "Superoptimizer: a
+ * look at the smallest program", ASPLOS 1987; E. Schkufza, R. Sharma,
+ * A. Aiken, "Stochastic superoptimization", ASPLOS 2013; R. Sasnauskas
+ * et al., "Souper: a synthesizing superoptimizer", arXiv:1711.04422,
+ * 2017; R. Bunel et al., "Learning to superoptimize programs",
+ * arXiv:1611.01787, ICLR 2017).  Choosing among representations by a
+ * cost model is data representation synthesis's question (P. Hawkins,
+ * A. Aiken, K. Fisher, M. Rinard, M. Sagiv, "Data representation
+ * synthesis", PLDI 2011), asked here of finished C.
+ *
+ *   tabulate   a pure function of the file whose calls take few
+ *              integer arguments becomes a table over the box its
+ *              arguments were seen in, the function itself outside it
+ *              (memo functions: D. Michie, "'Memo' functions and
+ *              machine learning", Nature 218, 19-22, 1968).  Every
+ *              entry is the function's value, computed: exact for every
+ *              input.
+ *   re-encode  an enum's constants get the values that make the code
+ *              that produces them cheapest: a classifier that maps
+ *              characters to token kinds becomes `return c` when each
+ *              kind is the code of its character (the state-assignment
+ *              problem of logic synthesis: G. De Micheli, R. K.
+ *              Brayton, A. Sangiovanni-Vincentelli, "Optimal state
+ *              assignment for finite state machines", IEEE TCAD 4(3),
+ *              1985; T. Villa, A. Sangiovanni-Vincentelli, "NOVA: state
+ *              assignment of finite state machines for optimal
+ *              two-level logic implementation", IEEE TCAD 9(9), 1990).
+ *              Proved for every input when every use of the enum's
+ *              values is nominal (compared for equality, switched on,
+ *              stored, passed, returned: a bijective renaming then
+ *              commutes with the program), else validated.
+ *   stack      a malloc whose objects never outlive the frame that
+ *              made them, of one size, one alive at a time, becomes a
+ *              buffer in that frame and its free a no-op (escape
+ *              analysis and stack allocation: J.-D. Choi, M. Gupta, M.
+ *              Serrano, V. C. Sreedhar, S. Midkiff, "Escape analysis
+ *              for Java", OOPSLA 1999), validated.
+ */
+
+static const char *
+sbuf_tmp(const char *fmt, const char *a)
+{
+	static char b[160];
+
+	snprintf(b, sizeof b, fmt, a);
+	return b;
+}
+
+struct arch_cand {
+	char *src;		/* the rewritten source */
+	char what[300];
+	int kind;		/* 0 tabulate, 1 re-encode, 2 stack */
+	int proved_all;		/* proved for every input */
+};
+
+static uint32_t
+enclosing_fn(uint32_t n)
+{
+	while (n && AM.kind[n] != CA_FUNC)
+		n = M.par[n];
+	return n;
+}
+
+/* the main-file offsets of token t */
+static int
+tok_span(uint32_t t, uint32_t *from, uint32_t *to)
+{
+	if (t >= M.u->tk.n || M.u->tk.file[t] != 0 ||
+	    (M.u->tk.fl[t] & CTF_MACRO))
+		return 0;
+	*from = M.u->tk.off[t];
+	*to = M.u->tk.off[t] + M.u->tk.len[t];
+	return 1;
+}
+
+/* text with [from, to) replaced */
+static char *
+splice(const char *text, uint32_t from, uint32_t to, const char *with)
+{
+	struct sbuf b = {0};
+
+	sb_printf(&b, "%.*s", (int)from, text);
+	sb_puts(&b, with);
+	sb_puts(&b, text + to);
+	return b.p;
+}
+
+/* several splices, given in increasing order and not overlapping */
+struct arch_edit {
+	uint32_t from, to;
+	char *with;
+};
+
+static int
+cmp_edit(const void *a, const void *b)
+{
+	const struct arch_edit *x = a, *y = b;
+
+	return x->from < y->from ? -1 : x->from > y->from;
+}
+
+static char *
+splice_n(const char *text, struct arch_edit *e, int n)
+{
+	struct sbuf b = {0};
+	uint32_t pos = 0;
+	int k;
+
+	qsort(e, (size_t)n, sizeof *e, cmp_edit);
+	sb_puts(&b, "");
+	for (k = 0; k < n; k++) {
+		if (e[k].from < pos) {
+			free(b.p);
+			return NULL;
+		}
+		sb_printf(&b, "%.*s", (int)(e[k].from - pos), text + pos);
+		sb_puts(&b, e[k].with);
+		pos = e[k].to;
+	}
+	sb_puts(&b, text + pos);
+	return b.p;
+}
+
+/* ---- runs of a whole program ---- */
+
+/* the reset run_point does, for a direct call */
+static void
+run_reset(void)
+{
+	uint32_t k;
+
+	if (M.static_ok) {
+		for (k = M.nstatic_gt; k < M.ngt; k++)
+			M.gobj[M.gtouch[k]] = 0;
+		M.ngt = M.nstatic_gt;
+		M.no = M.nstatic_o;
+		M.nh = M.nstatic_h;
+	} else {
+		for (k = 0; k < M.ngt; k++)
+			M.gobj[M.gtouch[k]] = 0;
+		M.ngt = 0;
+		memset(M.sobj, 0, (M.nstr + 1) * sizeof *M.sobj);
+		M.no = 0;
+		M.nh = 0;
+		(void)obj_new(0, MO_DEAD);
+		M.file_out = obj_new(0, MO_FILE);
+		M.file_err = obj_new(0, MO_FILE);
+	}
+	M.nl = M.fbase = 0;
+	M.depth = 0;
+	M.seek = 0;
+	M.steps = 0;
+	M.maxsteps = M.c->steps;
+	M.cost = 0;
+	M.inpure = 0;
+	M.ev0 = EV.n;
+	M.status = RUN_OK;
+	M.frame = 0;
+	OB.nstk = 0;
+}
+
+/* s(args) on its own: RUN_OK and its value, when it is pure there (no
+ * output, no writes it does not own, no reads of mutable globals) */
+static int
+call_direct(uint32_t s, const int64_t *args, int na, int64_t *out,
+    double *cost)
+{
+	uint32_t fn = SM.decl[s], k, ev = EV.n, nva = VA.n;
+	size_t nby = BY.n;
+	struct mv av[8], r;
+	uint32_t at_[8];
+	int fi, was, st;
+
+	for (fi = 0; fi < OB.nfn && OB.fsym[fi] != s; fi++)
+		;
+	if (fi == OB.nfn) {
+		if (fi == OB_FNS)
+			return RUN_REFUSE;
+		OB.fsym[OB.nfn++] = s;
+	}
+	was = OB.impure[fi];
+	OB.impure[fi] = 0;
+	run_reset();
+	if (setjmp(M.jb)) {
+		st = M.status == RUN_OK ? RUN_REFUSE : M.status;	/* exit() */
+		goto done;
+	}
+	for (k = 0; k < (uint32_t)na; k++) {
+		uint32_t pt = SM.ty[AM.lst[AM.c[fn] + k]];
+		at_[k] = ct_unqual(pt);
+		av[k] = mvi(norm((uint64_t)args[k], pt));
+	}
+	OB.on = 1;
+	OB.stk[0] = fi;
+	OB.floor[0] = M.no;
+	OB.nstk = 1;
+	r = call_defined(s, fn, av, at_, na, 0);
+	OB.nstk = 0;
+	*out = (int64_t)r.u;
+	*cost = M.cost;
+	st = OB.impure[fi] || EV.n != ev ? RUN_REFUSE : RUN_OK;
+done:
+	OB.nstk = 0;
+	OB.impure[fi] = (uint8_t)was;
+	EV.n = ev;
+	VA.n = nva;
+	BY.n = nby;
+	return st;
+}
+
+/*
+ * src over the domain: record (the reference traces, P) or compare with
+ * them; observe fills OB.  The mean cost, or -1 and why.
+ */
+static double
+arch_runall(const char *src, const char *path, const struct cf_opts *o,
+    const struct mc_contract *c, const char *ename, int record, int observe,
+    struct cf_unit *keep, char *why, size_t wn)
+{
+	struct cf_unit ul, *up = keep ? keep : &ul;
+	uint32_t s;
+	uint64_t p;
+	double cost = 0;
+	long n = 0;
+
+	if (!load_unit(up, src, path, o, c->tail.p, why, wn))
+		return -1;
+	s = entry_sym(up, ename);
+	entry_is_main = !strcmp(ename, "main");
+	if (s == NOTOK || !prepare(up, c, why, wn) || !domain(s, why, wn)) {
+		if (s == NOTOK)
+			snprintf(why, wn, "no function %s", ename);
+		cf_unit_free(up);
+		return -1;
+	}
+	argc_name = argv_name = "";
+	if (record) {
+		reset_tables();
+		P.st = xcalloc(D.total, 1);
+		P.ev0 = xcalloc(D.total, sizeof *P.ev0);
+		P.nev = xcalloc(D.total, sizeof *P.nev);
+	}
+	if (observe) {
+		memset(&OB, 0, sizeof OB);
+		OB.on = 1;
+	}
+	for (p = 0; p < D.total; p++) {
+		int64_t iv[MC_MAXIN];
+		int st;
+		uint32_t e1 = EV.n, v1 = VA.n;
+		size_t b1 = BY.n;
+		point_vals(p, iv);
+		M.ival = iv;
+		if (record) {
+			if (point_redundant(iv)) {
+				P.st[p] = RUN_UB + 16;
+				continue;
+			}
+			P.ev0[p] = EV.n;
+			st = run_point(p);
+			P.st[p] = (uint8_t)st;
+			P.nev[p] = EV.n - P.ev0[p];
+			if (st == RUN_OK) {
+				P.nok++;
+				cost += M.cost;
+				n++;
+			} else if (st == RUN_UB || st == RUN_NOERR)
+				(st == RUN_UB ? P.nub++ : P.nnoerr++);
+			else {
+				char in[200];
+				point_text(p, in, sizeof in);
+				snprintf(why, wn, "%s (line %u, at %s)", M.why, M.why_line,
+				    in);
+				OB.on = 0;
+				cf_unit_free(up);
+				return -1;
+			}
+			continue;
+		}
+		if (P.st[p] != RUN_OK)
+			continue;
+		st = run_point(p);
+		if (st != RUN_OK || !trace_eq(p, e1)) {
+			char in[200];
+			point_text(p, in, sizeof in);
+			snprintf(why, wn, "differs at %s%s%s", in, st != RUN_OK ? ": " :
+			    "", st != RUN_OK ? M.why : "");
+			EV.n = e1;
+			VA.n = v1;
+			BY.n = b1;
+			OB.on = 0;
+			cf_unit_free(up);
+			return -1;
+		}
+		cost += M.cost;
+		n++;
+		EV.n = e1;
+		VA.n = v1;
+		BY.n = b1;
+	}
+	OB.on = 0;
+	if (!keep)
+		cf_unit_free(up);
+	return n ? cost / n : 0;
+}
+
+/* ---- tabulate: a pure function as a table over its arguments' box ---- */
+
+static void
+c_value_lit(struct sbuf *o, int64_t v)
+{
+	if (v == INT64_MIN)
+		sb_puts(o, "(-9223372036854775807L - 1)");
+	else
+		sb_printf(o, "%lldL", (long long)v);
+}
+
+static int
+prop_tabulate(const char *src, int fi, int64_t *lo, int64_t *hi,
+    struct arch_cand *cd)
+{
+	uint32_t s = OB.fsym[fi], fn = SM.decl[s], np = AM.d[fn], k,
+	    from, to, bf, bt, nt, i;
+	uint64_t total = 1, x;
+	int64_t *tab, vlo = INT64_MAX, vhi = INT64_MIN;
+	uint8_t *ok;
+	int nok = 0, any_unknown = 0;
+	const char *name = sym_str(SM.name[s]);
+	struct sbuf out = {0}, hdr = {0};
+	uint32_t rt = CT.base[SM.ty[s]];
+
+	if (np == 0 || np > 3 || !cf_span(M.u, fn, &from, &to) ||
+	    !cf_tspan(M.u, AM.t0[AM.a[fn]], AM.t0[AM.a[fn]], &bf, &bt))
+		return 0;
+	for (k = 0; k < np; k++) {
+		if (hi[k] < lo[k] || (uint64_t)(hi[k] - lo[k]) >= 65536)
+			return 0;
+		total *= (uint64_t)(hi[k] - lo[k]) + 1;
+		if (total > 65536)
+			return 0;
+	}
+	if (total < 2)
+		return 0;
+	tab = xcalloc(total, sizeof *tab);
+	ok = xcalloc(total, 1);
+	for (x = 0; x < total; x++) {
+		int64_t a[4], v;
+		uint64_t r = x;
+		double cst;
+		for (k = 0; k < np; k++) {
+			uint64_t span = (uint64_t)(hi[k] - lo[k]) + 1;
+			a[k] = lo[k] + (int64_t)(r % span);
+			r /= span;
+		}
+		if (call_direct(s, a, (int)np, &v, &cst) == RUN_OK) {
+			tab[x] = (int64_t)norm((uint64_t)v, rt);
+			ok[x] = 1;
+			nok++;
+			vlo = tab[x] < vlo ? tab[x] : vlo;
+			vhi = tab[x] > vhi ? tab[x] : vhi;
+		} else
+			any_unknown = 1;
+	}
+	if (nok == 0) {
+		free(tab);
+		free(ok);
+		return 0;
+	}
+	/* the original, renamed and static */
+	for (nt = AM.t0[fn]; nt < AM.t0[AM.a[fn]]; nt++)
+		if (M.u->tk.kind[nt] == CK_ID && M.u->tk.sym[nt] == SM.name[s])
+			break;
+	if (nt == AM.t0[AM.a[fn]] || !tok_span(nt, &bt, &i)) {
+		free(tab);
+		free(ok);
+		return 0;
+	}
+	sb_puts(&out, "");
+	if (!strstr(sb_str(&hdr), "static")) {
+		char h[512];
+		snprintf(h, sizeof h, "%.*s", (int)(bf - from), M.u->ftext[0] + from);
+		if (!strstr(h, "static"))
+			sb_puts(&out, "static ");
+	}
+	sb_printf(&out, "%.*sucas_orig_%s%.*s", (int)(bt - from),
+	    M.u->ftext[0] + from, name, (int)(to - i), M.u->ftext[0] + i);
+	sb_printf(&out, "\n/* ucas: %s as a table over the box its arguments "
+	    "were seen in (every entry its value, computed) */\n", name);
+	sb_printf(&out, "static const %s ucas_memo_%s[%llu] = {", int_ctype(vlo,
+	    vhi), name, (unsigned long long)total);
+	for (x = 0; x < total; x++) {
+		sb_puts(&out, x % 12 ? ", " : x ? ",\n\t" : "\n\t");
+		c_value_lit(&out, tab[x]);
+	}
+	sb_puts(&out, "\n};\n");
+	if (any_unknown) {
+		sb_printf(&out, "static const unsigned char ucas_memok_%s[%llu] = {",
+		    name, (unsigned long long)total);
+		for (x = 0; x < total; x++)
+			sb_printf(&out, "%s%d", x % 24 ? ", " : x ? ",\n\t" : "\n\t",
+			    ok[x]);
+		sb_puts(&out, "\n};\n");
+	}
+	sb_printf(&out, "%.*s{\n\tif (", (int)(bf - from), M.u->ftext[0] + from);
+	for (k = 0; k < np; k++) {
+		const char *pn = sym_str(SM.name[AM.lst[AM.c[fn] + k]]);
+		sb_printf(&out, "%s(unsigned long)((long)%s - (%lldL)) <= %lluUL",
+		    k ? " && " : "", pn, (long long)lo[k],
+		    (unsigned long long)(hi[k] - lo[k]));
+	}
+	sb_puts(&out, ") {\n\t\tunsigned long ucas_i = 0");
+	{
+		uint64_t stride = 1;
+		for (k = 0; k < np; k++) {
+			const char *pn = sym_str(SM.name[AM.lst[AM.c[fn] + k]]);
+			sb_printf(&out, " + %lluUL * (unsigned long)((long)%s - (%lldL))",
+			    (unsigned long long)stride, pn, (long long)lo[k]);
+			stride *= (uint64_t)(hi[k] - lo[k]) + 1;
+		}
+	}
+	sb_puts(&out, ";\n");
+	if (any_unknown)
+		sb_printf(&out, "\t\tif (ucas_memok_%s[ucas_i])\n\t", name);
+	sb_printf(&out, "\t\treturn ucas_memo_%s[ucas_i];\n\t}\n\treturn ucas_orig_%s(",
+	    name, name);
+	for (k = 0; k < np; k++)
+		sb_printf(&out, "%s%s", k ? ", " : "",
+		    sym_str(SM.name[AM.lst[AM.c[fn] + k]]));
+	sb_puts(&out, ");\n}");
+	cd->src = splice(src, from, to, out.p);
+	cd->kind = 0;
+	cd->proved_all = 1;
+	snprintf(cd->what, sizeof cd->what, "tabulate %s: a table of %llu values "
+	    "over", name, (unsigned long long)total);
+	for (k = 0; k < np; k++) {
+		size_t l = strlen(cd->what);
+		snprintf(cd->what + l, sizeof cd->what - l, "%s %s in [%lld, %lld]",
+		    k ? "," : "", sym_str(SM.name[AM.lst[AM.c[fn] + k]]),
+		    (long long)lo[k], (long long)hi[k]);
+	}
+	if (any_unknown) {
+		size_t l = strlen(cd->what);
+		snprintf(cd->what + l, sizeof cd->what - l, " (%d computed, the "
+		    "others by the function)", nok);
+	}
+	free(out.p);
+	free(hdr.p);
+	free(tab);
+	free(ok);
+	return 1;
+}
+
+/* ---- re-encode: an enum's constants ---- */
+
+#define AR_MAXE 64
+struct arch_enum {
+	uint32_t lb, rb;	/* the tokens { and } */
+	int n;
+	uint32_t sym[AR_MAXE];	/* the constants (CS_ENUMC) */
+	uint32_t tag;		/* the enum's tag, 0 none */
+};
+
+/* the enums of the main file, from its tokens */
+static int
+find_enums(struct arch_enum *e, int max)
+{
+	uint32_t t, ne = 0;
+
+	for (t = 0; t + 2 < M.u->tk.n && (int)ne < max; t++) {
+		uint32_t q, lb, tag = 0;
+		struct arch_enum *x = &e[ne];
+		size_t l;
+		const char *tx;
+		if (M.u->tk.file[t] != 0 || M.u->tk.kind[t] != CK_ID)
+			continue;
+		tx = cf_tok_text(M.u, t, &l);
+		if (l != 4 || memcmp(tx, "enum", 4))
+			continue;
+		lb = t + 1;
+		if (M.u->tk.kind[lb] == CK_ID)
+			tag = M.u->tk.sym[lb], lb++;
+		tx = cf_tok_text(M.u, lb, &l);
+		if (l != 1 || tx[0] != '{' || M.u->tk.file[lb] != 0)
+			continue;
+		x->lb = lb;
+		x->tag = tag;
+		x->n = 0;
+		for (q = lb + 1; q < M.u->tk.n; q++) {
+			tx = cf_tok_text(M.u, q, &l);
+			if (l == 1 && tx[0] == '}')
+				break;
+			if (M.u->tk.kind[q] == CK_ID && (q == lb + 1 ||
+			    (cf_tok_text(M.u, q - 1, &l)[0] == ',' && l == 1))) {
+				uint32_t s;
+				for (s = 0; s < SM.n; s++)
+					if (SM.kind[s] == CS_ENUMC && SM.name[s] ==
+					    M.u->tk.sym[q])
+						break;
+				if (s == SM.n || x->n == AR_MAXE)
+					break;
+				x->sym[x->n++] = s;
+			}
+		}
+		if (q >= M.u->tk.n || x->n == 0 || M.u->tk.file[q] != 0)
+			continue;
+		x->rb = q;
+		ne++;
+		t = q;
+	}
+	return (int)ne;
+}
+
+/* the enum constant a node is, written as its name: its index in e */
+static int
+enum_const_of(uint32_t n, const struct arch_enum *e)
+{
+	uint32_t t;
+	int k;
+
+	n = strip_icast(n);
+	if (AM.kind[n] != CA_NUM)
+		return -1;
+	t = AM.t0[n];
+	if (M.u->tk.kind[t] != CK_ID || AM.t1[n] != t)
+		return -1;
+	for (k = 0; k < e->n; k++)
+		if (SM.name[e->sym[k]] == M.u->tk.sym[t])
+			return k;
+	return -1;
+}
+
+/* every return of fn returns one of e's constants, by name */
+static int
+returns_enum(uint32_t fn, const struct arch_enum *e)
+{
+	uint32_t n;
+	int any = 0;
+
+	for (n = 1; n < AM.n; n++)
+		if (AM.kind[n] == CA_RETURN && enclosing_fn(n) == fn) {
+			if (!AM.a[n] || enum_const_of(AM.a[n], e) < 0)
+				return 0;
+			any = 1;
+		}
+	return any;
+}
+
+static uint32_t enum_type(const struct arch_enum *e);
+
+/* an expression whose value is one of e's (a constant of it, a value
+ * of its type, a call of a function that returns only them) */
+static int
+enum_valued(uint32_t n, const struct arch_enum *e)
+{
+	uint32_t et = enum_type(e), cal;
+
+	n = strip_icast(n);
+	if (enum_const_of(n, e) >= 0)
+		return 1;
+	if (et != NOTOK && ct_unqual(AM.ty[n]) == et && AM.kind[n] != CA_CAST)
+		return 1;
+	if (AM.kind[n] == CA_CALL && (cal = callee_sym(n)) != NOTOK &&
+	    SM.decl[cal] && AM.kind[SM.decl[cal]] == CA_FUNC &&
+	    returns_enum(SM.decl[cal], e))
+		return 1;
+	if (AM.kind[n] == CA_COND)
+		return enum_valued(AM.b[n], e) && enum_valued(AM.c[n], e);
+	return 0;
+}
+
+static uint32_t
+enum_type(const struct arch_enum *e)
+{
+	uint32_t t;
+
+	if (!e->tag)
+		return NOTOK;
+	for (t = 0; t < CT.n; t++)
+		if (CT.kind[t] == CT_ENUM && CT.tag[t] == e->tag &&
+		    ct_unqual(t) == t)
+			return t;
+	return NOTOK;
+}
+
+/* the case labels of switch sw are all e's constants, by name */
+static int
+cases_named(uint32_t sw, const struct arch_enum *e)
+{
+	uint32_t n;
+
+	for (n = 1; n < AM.n; n++) {
+		uint32_t p = M.par[n], t;
+		int k, found = 0;
+		if (AM.kind[n] != CA_CASE)
+			continue;
+		while (p && AM.kind[p] != CA_SWITCH)
+			p = M.par[p];
+		if (p != sw)
+			continue;
+		t = AM.t0[n] + 1;
+		if (M.u->tk.kind[t] != CK_ID)
+			return 0;
+		for (k = 0; k < e->n; k++)
+			found |= SM.name[e->sym[k]] == M.u->tk.sym[t];
+		if (!found)
+			return 0;
+	}
+	return 1;
+}
+
+/*
+ * Every use of e's values is nominal: compared for equality with one
+ * another, switched on (with cases named by e's constants), returned
+ * from a function that returns only them, stored in or passed to its
+ * type, or dropped.  A bijective renaming of the constants then
+ * changes nothing the program can observe.
+ */
+static int
+nominal_uses(const struct arch_enum *e, char *why, size_t wn)
+{
+	uint32_t n, et = enum_type(e);
+
+	for (n = 1; n < AM.n; n++) {
+		uint32_t p, q = n;
+		if (!enum_valued(n, e) || (AM.kind[n] == CA_CAST && AM.iv[n] == 1))
+			continue;
+		/* through implicit casts and ?: arms */
+		for (p = M.par[q]; (AM.kind[p] == CA_CAST && AM.iv[p] == 1) ||
+		    (AM.kind[p] == CA_COND && AM.a[p] != q && enum_valued(p, e));
+		    q = p, p = M.par[p])
+			;
+		switch (AM.kind[p]) {
+		case CA_BIN:
+			if ((AM.iv[p] == CO_EQ || AM.iv[p] == CO_NE) &&
+			    enum_valued(AM.a[p] == q ? AM.b[p] : AM.a[p], e))
+				continue;
+			break;
+		case CA_SWITCH:
+			if (AM.a[p] == q && cases_named(p, e))
+				continue;
+			break;
+		case CA_RETURN:
+			if (returns_enum(enclosing_fn(p), e) || (et != NOTOK &&
+			    ct_unqual(CT.base[SM.ty[AM.iv[enclosing_fn(p)]]]) == et))
+				continue;
+			break;
+		case CA_ASSIGN:
+			if (AM.iv[p] == '=' && AM.b[p] == q && et != NOTOK &&
+			    ct_unqual(AM.ty[AM.a[p]]) == et)
+				continue;
+			if (AM.iv[p] == '=' && AM.a[p] == q)
+				continue;
+			break;
+		case CA_DECL:
+			if (et != NOTOK && ct_unqual(SM.ty[AM.iv[p]]) == et)
+				continue;
+			break;
+		case CA_CALL: {
+			uint32_t cs = callee_sym(p), k;
+			if (cs != NOTOK && SM.decl[cs] && AM.kind[SM.decl[cs]] ==
+			    CA_FUNC && et != NOTOK)
+				for (k = 0; k < AM.c[p]; k++)
+					if (AM.lst[AM.b[p] + k] == q && ct_unqual(SM.ty[
+					    AM.lst[AM.c[SM.decl[cs]] + k]]) == et)
+						goto fine;
+			break;
+		}
+		case CA_EXPR:
+			continue;
+		case CA_COMMA:
+			if (AM.a[p] == q)
+				continue;
+			break;
+		}
+		snprintf(why, wn, "line %u uses a value of the enum as a number",
+		    M.u->tk.line[AM.t0[p ? p : n]]);
+		return 0;
+fine:
+		;
+	}
+	return 1;
+}
+
+static void
+char_or_num(struct sbuf *o, int64_t v)
+{
+	if (v >= 32 && v < 127 && v != '\'' && v != '\\')
+		sb_printf(o, "'%c'", (int)v);
+	else
+		sb_printf(o, "%lld", (long long)v);
+}
+
+/* a classifier fn: one integer parameter over [lo, hi], every return
+ * one of e's constants */
+static int
+prop_reencode(const char *src, const struct arch_enum *e, uint32_t s,
+    int64_t lo, int64_t hi, int validated, struct arch_cand *cd, char *why,
+    size_t wn)
+{
+	int64_t *val, *nv, x;
+	int k, j, nsing = 0, *cnt;
+	int64_t *pre;
+	struct sbuf b = {0};
+	uint32_t from, to, dummy;
+	const char *fname = sym_str(SM.name[s]);
+
+	if (hi - lo > 4095)
+		return 0;
+	val = xcalloc((size_t)e->n, sizeof *val);
+	nv = xcalloc((size_t)e->n, sizeof *nv);
+	cnt = xcalloc((size_t)e->n, sizeof *cnt);
+	pre = xcalloc((size_t)e->n, sizeof *pre);
+	for (k = 0; k < e->n; k++)
+		val[k] = SM.val[e->sym[k]];
+	for (x = lo; x <= hi; x++) {
+		int64_t v;
+		double cst;
+		if (call_direct(s, &x, 1, &v, &cst) != RUN_OK)
+			goto no;
+		for (k = 0; k < e->n && val[k] != v; k++)
+			;
+		if (k == e->n)
+			goto no;
+		if (cnt[k]++ == 0)
+			pre[k] = x;
+	}
+	/* a constant made by exactly one input gets that input's value;
+	 * the others keep theirs, or the first free values above */
+	for (k = 0; k < e->n; k++) {
+		nv[k] = INT64_MIN;
+		if (cnt[k] == 1) {
+			nv[k] = pre[k];
+			nsing++;
+		}
+	}
+	if (nsing == 0)
+		goto no;
+	{
+		int64_t next = hi + 1;
+		for (k = 0; k < e->n; k++) {
+			int clash = 0;
+			if (nv[k] != INT64_MIN)
+				continue;
+			for (j = 0; j < e->n; j++)
+				clash |= j != k && nv[j] == val[k];
+			if (!clash) {
+				nv[k] = val[k];
+				continue;
+			}
+			for (;; next++) {
+				for (j = 0, clash = 0; j < e->n; j++)
+					clash |= nv[j] == next;
+				if (!clash)
+					break;
+			}
+			nv[k] = next++;
+		}
+	}
+	for (k = 0; k < e->n && nv[k] == val[k]; k++)
+		;
+	if (k == e->n)
+		goto no;
+	for (k = 0; k < e->n; k++)
+		if (nv[k] < 0 || nv[k] > INT32_MAX)
+			goto no;	/* the enum's type stays unsigned int */
+	if (!validated && !nominal_uses(e, why, wn))
+		goto no;
+	if (!tok_span(e->lb, &from, &dummy) || !tok_span(e->rb, &dummy, &to))
+		goto no;
+	sb_puts(&b, "{ ");
+	for (k = 0; k < e->n; k++) {
+		sb_printf(&b, "%s%s = ", k ? ", " : "", sym_str(SM.name[e->sym[k]]));
+		char_or_num(&b, nv[k]);
+	}
+	sb_puts(&b, " }");
+	cd->src = splice(src, from, to, b.p);
+	cd->kind = 1;
+	cd->proved_all = !validated;
+	snprintf(cd->what, sizeof cd->what, "re-encode the enum of %s: %d "
+	    "constant%s take the code %s makes them from", sym_str(SM.name[
+	    e->sym[0]]), nsing, nsing == 1 ? "" : "s", fname);
+	free(b.p);
+	free(val);
+	free(nv);
+	free(cnt);
+	free(pre);
+	return 1;
+no:
+	free(b.p);
+	free(val);
+	free(nv);
+	free(cnt);
+	free(pre);
+	return 0;
+}
+
+/* ---- stack: a malloc as a buffer of its frame ---- */
+
+static int
+prop_stack(const char *src, int k, struct arch_cand *cd)
+{
+	uint32_t n = OB.site[k], fn = enclosing_fn(n), from, to, bf, bt, j;
+	struct arch_edit ed[OB_SITES * 2 + 2];
+	int ne = 0, q;
+	char buf[200];
+
+	if (!fn || OB.varsize[k] || OB.outlives[k] || OB.resized[k] ||
+	    OB.calloc_[k] || OB.multi[k] || OB.size[k] == 0 ||
+	    OB.size[k] > 4096 || !cf_span(M.u, n, &from, &to) ||
+	    !cf_tspan(M.u, AM.t0[AM.a[fn]], AM.t0[AM.a[fn]], &bf, &bt))
+		return 0;
+	for (j = 0; j < OB.nfree; j++)
+		if (OB.freesite[j] == (uint32_t)k + 1 && OB.freebad[j])
+			return 0;
+	snprintf(buf, sizeof buf, "\n\tunion { long double ucas_a; void *ucas_p; "
+	    "unsigned char ucas_b[%llu]; } ucas_hs%d;",
+	    (unsigned long long)OB.size[k], k);
+	ed[ne].from = bt;
+	ed[ne].to = bt;
+	ed[ne++].with = strdup(buf);
+	snprintf(buf, sizeof buf, "((void *)ucas_hs%d.ucas_b)", k);
+	ed[ne].from = from;
+	ed[ne].to = to;
+	ed[ne++].with = strdup(buf);
+	for (j = 0; j < OB.nfree; j++) {
+		uint32_t f0, f1;
+		if (OB.freesite[j] != (uint32_t)k + 1)
+			continue;
+		if (enclosing_fn(OB.freen[j]) != fn ||
+		    !cf_span(M.u, OB.freen[j], &f0, &f1))
+			goto no;
+		ed[ne].from = f0;
+		ed[ne].to = f1;
+		ed[ne++].with = strdup("(void)0");
+	}
+	cd->src = splice_n(src, ed, ne);
+	if (!cd->src)
+		goto no;
+	cd->kind = 2;
+	cd->proved_all = 0;
+	snprintf(cd->what, sizeof cd->what, "stack: the malloc of %llu bytes at "
+	    "line %u becomes a buffer of %s (its objects never outlive it)",
+	    (unsigned long long)OB.size[k], M.u->tk.line[AM.t0[n]],
+	    sym_str(SM.name[AM.iv[fn]]));
+	for (q = 0; q < ne; q++)
+		free(ed[q].with);
+	return 1;
+no:
+	for (q = 0; q < ne; q++)
+		free(ed[q].with);
+	return 0;
+}
+
+/* ---- resynthesise: a pure function rebuilt by the macro synthesis ---- */
+
+/* the range of an integer type, when it has at most 65536 values */
+static int
+type_box(uint32_t t, int64_t *lo, int64_t *hi)
+{
+	unsigned sz = CT.size[t];
+
+	if (tcls(t) != TC_INT || sz > 2)
+		return 0;
+	if (CT.kind[t] == CT_BOOL) {
+		*lo = 0;
+		*hi = 1;
+	} else if (ct_is_signed(t)) {
+		*lo = -(1LL << (sz * 8 - 1));
+		*hi = (1LL << (sz * 8 - 1)) - 1;
+	} else {
+		*lo = 0;
+		*hi = (1LL << (sz * 8)) - 1;
+	}
+	return 1;
+}
+
+/*
+ * The function fname of src rebuilt as the macro rewrite builds an
+ * entry, over its parameters' whole types (so for every input): the
+ * new function's text replaces it.  The run's tables are kept aside
+ * meanwhile.
+ */
+static char *
+resynth(const char *src, const char *path, const struct cf_opts *o,
+    const struct mc_contract *base, const char *fname, int np,
+    char pnames[][64], const int64_t *lo, const int64_t *hi, double *cost)
+{
+	struct mc_contract *cc = xmalloc(sizeof *cc);
+	struct cf_macro mr;
+	char *res = NULL;
+	const char *bl = cf_macro_baseline;
+	int k;
+	struct mc_p sp = P;
+	struct mc_ev se = EV;
+	struct mc_va sv = VA;
+	struct mc_by sb = BY;
+	struct mc_ob *so = xmalloc(sizeof OB);
+
+	memcpy(so, &OB, sizeof OB);
+	*cc = *base;
+	cc->nent = 1;
+	snprintf(cc->ent[0], sizeof cc->ent[0], "%s", fname);
+	cc->nin = 0;
+	for (k = 0; k < np; k++) {
+		memset(&cc->in[k], 0, sizeof cc->in[k]);
+		snprintf(cc->in[k].name, sizeof cc->in[k].name, "%s", pnames[k]);
+		cc->in[k].kind = MI_INT;
+		cc->in[k].lo = lo[k];
+		cc->in[k].hi = hi[k];
+		cc->in[k].argv = -1;
+		cc->nin++;
+	}
+	cc->points = 65536;
+	memset(&P, 0, sizeof P);
+	memset(&EV, 0, sizeof EV);
+	memset(&VA, 0, sizeof VA);
+	memset(&BY, 0, sizeof BY);
+	memset(&OB, 0, sizeof OB);
+	cf_macro_baseline = NULL;
+	macro_entry(src, path, o, cc, fname, &mr);
+	cf_macro_baseline = bl;
+	if (mr.ok) {
+		res = splice(src, mr.from, mr.to, mr.func);
+		*cost = mr.cost1;
+	}
+	cf_macro_free(&mr, 1);
+	reset_tables();
+	free(EV.kind);
+	free(EV.fd);
+	free(EV.name);
+	free(EV.v0);
+	free(EV.nv);
+	free(VA.isb);
+	free(VA.iv);
+	free(VA.boff);
+	free(VA.blen);
+	free(BY.p);
+	P = sp;
+	EV = se;
+	VA = sv;
+	BY = sb;
+	memcpy(&OB, so, sizeof OB);
+	free(so);
+	free(cc);
+	return res;
+}
+
+/* the parameters of fn: names and whole-type boxes */
+static int
+fn_box(uint32_t fn, char pn[][64], int64_t *lo, int64_t *hi)
+{
+	uint32_t np = AM.d[fn], k;
+	uint64_t tot = 1;
+
+	if (np == 0 || np > 3 || tcls(CT.base[SM.ty[AM.iv[fn]]]) != TC_INT)
+		return 0;
+	for (k = 0; k < np; k++) {
+		uint32_t ps = AM.lst[AM.c[fn] + k];
+		if (!type_box(SM.ty[ps], &lo[k], &hi[k]))
+			return 0;
+		tot *= (uint64_t)(hi[k] - lo[k]) + 1;
+		snprintf(pn[k], 64, "%s", sym_str(SM.name[ps]));
+	}
+	return tot <= 65536 ? (int)np : 0;
+}
+
+/* ---- hoist: a call that gives the same value all through a loop ---- */
+
+/* the pure library functions: what they return depends on their
+ * arguments and the memory they read (C11 7.24, 7.22, 7.4) */
+static int
+pure_libc(const char *nm)
+{
+	static const char *const p[] = {"strlen", "strcmp", "strncmp", "memcmp",
+	    "strchr", "strrchr", "memchr", "abs", "labs", "atoi", "atol",
+	    "isdigit", "isalpha", "isalnum", "isspace", "isupper", "islower",
+	    "isxdigit", "isprint", "ispunct", "toupper", "tolower", "sqrt",
+	    "fabs", "floor", "ceil", "sqrtf", "fabsf", NULL};
+	int k;
+
+	for (k = 0; p[k]; k++)
+		if (!strcmp(p[k], nm))
+			return 1;
+	return 0;
+}
+
+static int
+prop_hoist(const char *src, int k, struct arch_cand *cd)
+{
+	uint32_t n = OB.csn[k], cs = callee_sym(n), loop = 0, p, from, to, l0,
+	    l1, j;
+	const char *nm;
+	struct arch_edit ed[3];
+	struct sbuf decl = {0}, call = {0};
+	int fi, q, ne = 0;
+
+	if (OB.csvaries[k] || !OB.csagain[k] || cs == NOTOK)
+		return 0;
+	nm = sym_str(SM.name[cs]);
+	if (SM.decl[cs] && AM.kind[SM.decl[cs]] == CA_FUNC) {
+		for (fi = 0; fi < OB.nfn && OB.fsym[fi] != cs; fi++)
+			;
+		if (fi == OB.nfn || OB.impure[fi])
+			return 0;
+	} else if (!pure_libc(nm))
+		return 0;
+	if (tcls(M.dty[n]) != TC_INT && tcls(M.dty[n]) != TC_PTR &&
+	    tcls(M.dty[n]) != TC_DBL)
+		return 0;
+	/* the outermost loop of its function it does not vary in: the
+	 * innermost one here */
+	for (p = M.par[n]; p && AM.kind[p] != CA_FUNC; p = M.par[p])
+		if (AM.kind[p] == CA_FOR || AM.kind[p] == CA_WHILE ||
+		    AM.kind[p] == CA_DO) {
+			loop = p;
+			break;
+		}
+	if (!loop || !cf_span(M.u, n, &from, &to) ||
+	    !cf_span(M.u, loop, &l0, &l1))
+		return 0;
+	/* a for loop's first clause may declare what the call reads */
+	if (AM.kind[loop] == CA_FOR && AM.a[loop] &&
+	    AM.kind[AM.a[loop]] == CA_DECL)
+		return 0;
+	for (j = AM.t0[n]; j <= AM.t1[n]; j++)
+		if (M.u->tk.kind[j] == CK_ID) {
+			/* an argument names a local declared inside the loop */
+			uint32_t s2;
+			for (s2 = 0; s2 < SM.n; s2++)
+				if (SM.name[s2] == M.u->tk.sym[j] && SM.kind[s2] ==
+				    CS_LOCAL && SM.decl[s2] && M.u->tk.off[AM.t0[
+				    SM.decl[s2]]] >= l0 && M.u->tk.off[AM.t0[
+				    SM.decl[s2]]] < l1)
+					return 0;
+		}
+	sb_printf(&call, "%.*s", (int)(to - from), M.u->ftext[0] + from);
+	{
+		char nmv[32];
+		snprintf(nmv, sizeof nmv, "ucas_h%d", k);
+		ct_str(&decl, M.dty[n], nmv);
+	}
+	{
+		struct sbuf w = {0};
+		sb_printf(&w, "{ %s = %s; ", decl.p, call.p);
+		ed[ne].from = l0;
+		ed[ne].to = l0;
+		ed[ne++].with = w.p;
+	}
+	{
+		char t[32];
+		snprintf(t, sizeof t, "ucas_h%d", k);
+		ed[ne].from = from;
+		ed[ne].to = to;
+		ed[ne++].with = strdup(t);
+	}
+	ed[ne].from = l1;
+	ed[ne].to = l1;
+	ed[ne++].with = strdup(" }");
+	cd->src = splice_n(src, ed, ne);
+	for (q = 0; q < ne; q++)
+		free(ed[q].with);
+	if (!cd->src) {
+		free(decl.p);
+		free(call.p);
+		return 0;
+	}
+	cd->kind = 4;
+	cd->proved_all = 0;
+	snprintf(cd->what, sizeof cd->what, "hoist %s out of the loop at line "
+	    "%u (it returned the same value all through each run of the loop)",
+	    call.p, M.u->tk.line[AM.t0[loop]]);
+	free(decl.p);
+	free(call.p);
+	return 1;
+}
+
+/* ---- the search ---- */
+
+/* c optimize on src, without the macro pass: its output */
+static char *
+optimize_text(const char *src, const char *path, const struct cf_opts *o,
+    const char *tail)
+{
+	struct cf_unit u;
+	struct cf_result r;
+	struct cf_opts oo = *o;
+	char *out;
+
+	oo.macro = 0;
+	oo.nomacro = 1;
+	oo.check = oo.bench = oo.trace = 0;
+	memset(&u, 0, sizeof u);
+	cf_pp_tail = tail;
+	if (!cf_preprocess(&u, path, src, o->t) || !cf_parse(&u)) {
+		cf_pp_tail = NULL;
+		cf_unit_free(&u);
+		return NULL;
+	}
+	cf_pp_tail = NULL;
+	cf_optimize(&u, &oo, &r);
+	out = r.out.p ? strdup(r.out.p) : NULL;
+	cf_result_free(&r);
+	cf_unit_free(&u);
+	return out;
+}
+
+static void
+arch_entry(const char *src, const char *path, const struct cf_opts *o,
+    const struct mc_contract *c, const char *ename, struct cf_arch *r)
+{
+	char *cur = strdup(src), why[400];
+	double cost, best;
+	int round;
+	struct sbuf steps = {0};
+
+	memset(r, 0, sizeof *r);
+	snprintf(r->entry, sizeof r->entry, "%s", ename);
+	M.t = o->t;
+	M.wrapv = o->wrapv;
+	sb_puts(&steps, "");
+	cost = arch_runall(cur, path, o, c, ename, 1, 1, NULL, why, sizeof why);
+	if (cost < 0) {
+		snprintf(r->why, sizeof r->why, "%s", why);
+		free(cur);
+		return;
+	}
+	r->points = P.nok;
+	r->cost0 = cost;
+	best = cost;
+	for (round = 0; round < 6; round++) {
+		struct arch_cand cd[OB_FNS + OB_SITES + 24];
+		int nc = 0, k, bi = -1;
+		double bc = best;
+		struct cf_unit u;
+		struct arch_enum en[8];
+		int nen;
+		char w2[300];
+		/* observe the current program */
+		if (arch_runall(cur, path, o, c, ename, 0, 1, &u, why,
+		    sizeof why) < 0)
+			break;
+		for (k = 0; k < OB.nfn && nc < OB_FNS; k++) {
+			uint32_t s = OB.fsym[k];
+			if (OB.impure[k] || OB.nonint[k] || !OB.calls[k] ||
+			    !strcmp(sym_str(SM.name[s]), ename) ||
+			    !strncmp(sym_str(SM.name[s]), "ucas_", 5) ||
+			    func_named(sbuf_tmp("ucas_orig_%s", sym_str(SM.name[s]))) !=
+			    NOTOK)
+				continue;
+			memset(&cd[nc], 0, sizeof cd[nc]);
+			if (prop_tabulate(cur, k, OB.lo[k], OB.hi[k], &cd[nc]))
+				nc++;
+		}
+		for (k = 0; k < (int)OB.nsite; k++) {
+			memset(&cd[nc], 0, sizeof cd[nc]);
+			if (prop_stack(cur, k, &cd[nc]))
+				nc++;
+		}
+		for (k = 0; k < (int)OB.ncs && nc < OB_FNS + OB_SITES; k++) {
+			memset(&cd[nc], 0, sizeof cd[nc]);
+			if (prop_hoist(cur, k, &cd[nc]))
+				nc++;
+		}
+		/* the functions to rebuild over their whole parameter types */
+		{
+			int nrs = 0, f;
+			struct {
+				char name[64], pn[3][64];
+				int np, reenc;
+				int64_t lo[3], hi[3];
+			} rs[16];
+			nen = find_enums(en, 8);
+			for (k = 0; k < nen; k++)
+				for (f = 0; f < OB.nfn; f++) {
+					uint32_t s = OB.fsym[f], fn = SM.decl[s];
+					int64_t blo[3], bhi[3];
+					char bpn[3][64];
+					if (OB.impure[f] || OB.nonint[f] || AM.d[fn] != 1 ||
+					    !returns_enum(fn, &en[k]))
+						continue;
+					memset(&cd[nc], 0, sizeof cd[nc]);
+					if (prop_reencode(cur, &en[k], s, OB.lo[f][0],
+					    OB.hi[f][0], 1, &cd[nc], w2, sizeof w2)) {
+						/* the classifier, rebuilt for its new codes */
+						if (nrs < 16 && fn_box(fn, bpn, blo, bhi) == 1) {
+							snprintf(rs[nrs].name, 64, "%s",
+							    sym_str(SM.name[s]));
+							memcpy(rs[nrs].pn, bpn, sizeof bpn);
+							rs[nrs].lo[0] = blo[0];
+							rs[nrs].hi[0] = bhi[0];
+							rs[nrs].np = 1;
+							rs[nrs].reenc = nc;
+							nrs++;
+						}
+						nc++;
+						break;
+					}
+				}
+			for (f = 0; f < OB.nfn && nrs < 16; f++) {
+				uint32_t s = OB.fsym[f], fn = SM.decl[s];
+				int np;
+				if (OB.impure[f] || OB.nonint[f] ||
+				    !strcmp(sym_str(SM.name[s]), ename) ||
+				    !strncmp(sym_str(SM.name[s]), "ucas_", 5))
+					continue;
+				np = fn_box(fn, rs[nrs].pn, rs[nrs].lo, rs[nrs].hi);
+				if (!np)
+					continue;
+				snprintf(rs[nrs].name, 64, "%s", sym_str(SM.name[s]));
+				rs[nrs].np = np;
+				rs[nrs].reenc = -1;
+				nrs++;
+			}
+			cf_unit_free(&u);
+			for (f = 0; f < nrs; f++) {
+				double cst;
+				const char *base = rs[f].reenc >= 0 ? cd[rs[f].reenc].src :
+				    cur;
+				char *ns = resynth(base, path, o, c, rs[f].name, rs[f].np,
+				    rs[f].pn, rs[f].lo, rs[f].hi, &cst);
+				if (!ns)
+					continue;
+				if (rs[f].reenc >= 0) {
+					size_t l;
+					free(cd[rs[f].reenc].src);
+					cd[rs[f].reenc].src = ns;
+					cd[rs[f].reenc].kind = 3;
+					l = strlen(cd[rs[f].reenc].what);
+					snprintf(cd[rs[f].reenc].what + l,
+					    sizeof cd[0].what - l, ", and %s rebuilt for the "
+					    "new codes", rs[f].name);
+				} else {
+					memset(&cd[nc], 0, sizeof cd[nc]);
+					cd[nc].src = ns;
+					cd[nc].kind = 3;
+					cd[nc].proved_all = 1;
+					snprintf(cd[nc].what, sizeof cd[nc].what, "rebuild %s "
+					    "from its values over its parameters' whole types",
+					    rs[f].name);
+					nc++;
+				}
+			}
+		}
+		/* validate and price each; a re-encoding pays only after c
+		 * optimize has simplified the code it touched, so it is priced
+		 * on c optimize's output of both */
+		for (k = 0; k < nc; k++) {
+			double ck;
+			if (getenv("UCAS_ARCH_DUMP")) {
+				char fnm[300];
+				FILE *fp;
+				snprintf(fnm, sizeof fnm, "%s.%d.%d.c",
+				    getenv("UCAS_ARCH_DUMP"), round, k);
+				if ((fp = fopen(fnm, "w")) != NULL) {
+					fputs(cd[k].src, fp);
+					fclose(fp);
+				}
+			}
+			if (cd[k].kind == 1) {
+				char *o1 = optimize_text(cur, path, o, c->tail.p),
+				    *o2 = optimize_text(cd[k].src, path, o, c->tail.p);
+				double c1 = -1, c2 = -1;
+				if (o1 && o2) {
+					c1 = arch_runall(o1, path, o, c, ename, 0, 0, NULL, w2,
+					    sizeof w2);
+					c2 = arch_runall(o2, path, o, c, ename, 0, 0, NULL, w2,
+					    sizeof w2);
+				}
+				free(o1);
+				free(o2);
+				if (c1 < 0 || c2 < 0 || arch_runall(cd[k].src, path, o, c,
+				    ename, 0, 0, NULL, w2, sizeof w2) < 0) {
+					if (o->trace)
+						printf("trace: architecture: %s: %s\n", cd[k].what,
+						    c1 < 0 || c2 < 0 ? "c optimize's output cannot "
+						    "be run" : w2);
+					continue;
+				}
+				ck = best - (c1 - c2);
+			} else {
+				ck = arch_runall(cd[k].src, path, o, c, ename, 0, 0, NULL,
+				    w2, sizeof w2);
+				if (ck < 0) {
+					if (o->trace)
+						printf("trace: architecture: %s: %s\n", cd[k].what,
+						    w2);
+					continue;
+				}
+			}
+			if (o->trace)
+				printf("trace: architecture: %s: %.1f -> %.1f cycles per "
+				    "run\n", cd[k].what, best, ck);
+			if (ck < bc - 0.5) {
+				bc = ck;
+				bi = k;
+			}
+		}
+		if (bi >= 0) {
+			free(cur);
+			cur = cd[bi].src;
+			cd[bi].src = NULL;
+			best = bc;
+			sb_printf(&steps, "%s%s (%s)", steps.n > 0 ? "; " : "",
+			    cd[bi].what, cd[bi].proved_all ? "exact for every input" :
+			    "validated over the contract");
+			r->nsteps++;
+		}
+		for (k = 0; k < nc; k++)
+			free(cd[k].src);
+		if (bi < 0)
+			break;
+	}
+	if (r->nsteps == 0) {
+		snprintf(r->why, sizeof r->why, "no architecture rewrite pays");
+		free(cur);
+		free(steps.p);
+		return;
+	}
+	/* the result as c optimize finishes it */
+	{
+		char *out = optimize_text(cur, path, o, c->tail.p);
+		double cf = out ? arch_runall(out, path, o, c, ename, 0, 0, NULL, why,
+		    sizeof why) : -1;
+		if (cf >= 0) {
+			r->out = out;
+			r->cost1 = cf;
+		} else {
+			free(out);
+			r->out = strdup(cur);
+			r->cost1 = best;
+		}
+	}
+	r->costn = r->cost0;
+	if (cf_macro_baseline && cf_macro_baseline[0]) {
+		double cb = arch_runall(cf_macro_baseline, path, o, c, ename, 0, 0,
+		    NULL, why, sizeof why);
+		if (cb >= 0)
+			r->costn = cb;
+	}
+	r->text = cur;
+	r->steps = steps.p;
+	r->ok = 1;
+}
+
+/*
+ * The architecture rewrites of the entries cf_macro would take (the
+ * contract's, else main): up to max results.
+ */
+int
+cf_arch(const char *src, const char *path, const struct cf_opts *o,
+    struct cf_arch *r, int max)
+{
+	struct mc_contract c;
+	struct cf_unit u;
+	char why[300], ename[64] = "";
+	int k;
+
+	if (!contract_parse(&c, o->contract ? o->contract : "")) {
+		sb_clear(&c.tail);
+		return 0;
+	}
+	if (o->mpoints > 0)
+		c.points = o->mpoints;
+	for (k = 0; k < o->nassume && c.nin < MC_MAXIN; k++) {
+		memset(&c.in[c.nin], 0, sizeof c.in[0]);
+		snprintf(c.in[c.nin].name, sizeof c.in[0].name, "%s",
+		    o->assume[k].name);
+		c.in[c.nin].kind = MI_INT;
+		c.in[c.nin].lo = o->assume[k].lo;
+		c.in[c.nin].hi = o->assume[k].hi;
+		c.in[c.nin].argv = -1;
+		c.nin++;
+	}
+	if (c.nent)
+		snprintf(ename, sizeof ename, "%s", c.ent[0]);
+	else {
+		if (!load_unit(&u, src, path, o, c.tail.p, why, sizeof why)) {
+			sb_clear(&c.tail);
+			return 0;
+		}
+		if (entry_sym(&u, "main") != NOTOK)
+			snprintf(ename, sizeof ename, "main");
+		cf_unit_free(&u);
+	}
+	if (!ename[0] || max < 1) {
+		sb_clear(&c.tail);
+		return 0;
+	}
+	arch_entry(src, path, o, &c, ename, &r[0]);
+	reset_tables();
+	sb_clear(&c.tail);
+	return 1;
+}
+
+void
+cf_arch_free(struct cf_arch *r, int n)
+{
+	int k;
+
+	for (k = 0; k < n; k++) {
+		free(r[k].text);
+		free(r[k].out);
+		free(r[k].steps);
+	}
+}

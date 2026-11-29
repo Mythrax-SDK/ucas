@@ -66,12 +66,20 @@ slurp(const char *path)
 	return b.p;
 }
 
+/* the contract's models, preprocessed after the main file */
+static struct sbuf ctail;
+
 static int
 load(struct cf_unit *u, const char *src, const char *path,
     const struct cf_target *t)
 {
+	int ok;
+
 	memset(u, 0, sizeof *u);
-	if (!cf_preprocess(u, path, src, t) || !cf_parse(u)) {
+	cf_pp_tail = ctail.p;
+	ok = cf_preprocess(u, path, src, t) && cf_parse(u);
+	cf_pp_tail = NULL;
+	if (!ok) {
 		printf("error: %s\n", u->err.p ? u->err.p : "?");
 		rep_error("c_syntax", u->err.p ? u->err.p : "?");
 		return 0;
@@ -207,6 +215,195 @@ cmd_lower(const char *src, const char *path, const struct cf_opts *o)
 	print_requires();
 	report_requires();
 	cf_unit_free(&u);
+}
+
+/* the lines of b that a does not have, in order (a crude diff) */
+static void
+print_new_lines(const char *a, const char *b, int max)
+{
+	const char *p = b;
+	int n = 0;
+
+	while (*p && n < max) {
+		const char *e = strchr(p, '\n'), *q;
+		size_t l = e ? (size_t)(e - p) : strlen(p);
+		int found = 0;
+		for (q = a; *q && !found; ) {
+			const char *e2 = strchr(q, '\n');
+			size_t l2 = e2 ? (size_t)(e2 - q) : strlen(q);
+			found = l2 == l && !memcmp(p, q, l);
+			q = e2 ? e2 + 1 : q + l2;
+		}
+		if (!found && l) {
+			printf("      %.*s\n", (int)l, p);
+			n++;
+		}
+		p = e ? e + 1 : p + l;
+	}
+}
+
+static void
+arch_report(const char *src, const struct cf_arch *a, int apply,
+    const struct cf_opts *o)
+{
+	printf("  %s: architecture rewrite%s: %s\n", a->entry, apply ? "" :
+	    o->macro ? " (not applied: the macro rewrite is cheaper)" :
+	    " (a hint: not applied, the option macro applies it)", a->steps);
+	printf("    proof: each rewrite as stated, the whole program validated on "
+	    "all %ld inputs of the contract; cost %.1f -> %.1f cycles per run",
+	    a->points, a->cost0, a->cost1);
+	if (a->costn != a->cost0)
+		printf(" (c optimize alone: %.1f)", a->costn);
+	printf("\n");
+	rep_obj("architecture");
+	rep_str("entry", a->entry);
+	rep_bool("applied", apply);
+	rep_str("what", a->steps);
+	rep_num("cost_before", a->cost0);
+	rep_num("cost_after", a->cost1);
+	rep_num("cost_optimize", a->costn);
+	rep_str("code", a->text);
+	rep_end();
+	if (!apply) {
+		printf("    changed lines (not applied):\n");
+		print_new_lines(src, a->text, 40);
+	}
+}
+
+/*
+ * The macro rewrite (cf_macro.c): off by default.  Without the option
+ * macro it runs anyway and is shown as a hint, with its code, when the
+ * cost model says it beats what c optimize did without it; with macro
+ * it is applied where it is cheaper than the original.  Its failures
+ * are reported only when it was asked for (macro, or a contract).
+ */
+static void
+macro_section(const char *src, const char *path, const struct cf_opts *o,
+    struct cf_result *r)
+{
+	struct cf_macro m[8];
+	struct cf_arch ar;
+	int n, k, asked = o->macro || o->contract, na, arch_apply = 0;
+
+	if (o->nomacro)
+		return;
+	cf_macro_baseline = r->out.p;
+	n = cf_macro(src, path, o, m, 8);
+	na = cf_arch(src, path, o, &ar, 1);
+	cf_macro_baseline = NULL;
+	if (na && ar.ok && (o->macro ? ar.cost1 < ar.cost0 :
+	    ar.cost1 < 0.95 * ar.costn)) {
+		arch_apply = o->macro;
+		for (k = 0; k < n; k++)
+			if (m[k].ok && !strcmp(m[k].entry, ar.entry) &&
+			    m[k].cost1 < ar.cost1)
+				arch_apply = 0;
+		arch_report(src, &ar, arch_apply, o);
+		if (arch_apply) {
+			sb_clear(&r->out);
+			sb_puts(&r->out, ar.out);
+		}
+	} else if (na && !ar.ok && asked && o->trace)
+		printf("trace: architecture rewrites of %s: %s\n", ar.entry, ar.why);
+	else if (na && ar.ok && o->trace)
+		printf("trace: architecture rewrites of %s: %.1f -> %.1f cycles per "
+		    "run, c optimize alone %.1f: not shown\n", ar.entry, ar.cost0,
+		    ar.cost1, ar.costn);
+	for (k = 0; k < n; k++) {
+		struct cf_macro *x = &m[k];
+		int gain = x->ok && x->cost1 < x->cost0,
+		    beats = x->ok && x->cost1 < 0.95 * x->costn, apply;
+		if (!x->ok) {
+			if (!asked)
+				continue;
+			printf("  macro rewrite%s%s: not done: %s\n", x->entry[0] ?
+			    " of " : "", x->entry, x->why);
+			rep_obj("macro");
+			rep_str("entry", x->entry);
+			rep_bool("applied", 0);
+			rep_str("why", x->why);
+			rep_end();
+			continue;
+		}
+		if (!o->macro && !beats) {
+			if (o->trace)
+				printf("trace: macro rewrite of %s: %.1f -> %.1f cycles per "
+				    "run, c optimize alone %.1f: not shown\n", x->entry,
+				    x->cost0, x->cost1, x->costn);
+			continue;
+		}
+		apply = o->macro && gain && !(arch_apply &&
+		    !strcmp(ar.entry, x->entry));
+		printf("  %s (line %d): macro rewrite%s: %s\n", x->entry, x->line,
+		    apply ? "" : o->macro ? " (not applied: not cheaper)" :
+		    " (a hint: not applied, the option macro applies it)",
+		    x->summary);
+		printf("    proof: exhaustive over the contract (all %ld inputs run "
+		    "through both programs: translation validation); cost %.1f -> "
+		    "%.1f cycles per run", x->points, x->cost0, x->cost1);
+		if (x->baseline && x->costn != x->cost0)
+			printf(" (c optimize alone: %.1f)", x->costn);
+		printf("\n");
+		if (x->nub)
+			printf("    outside the domain: %ld input%s with undefined "
+			    "behaviour (any output allowed), e.g. %s\n", x->nub,
+			    x->nub == 1 ? "" : "s", x->ub_example);
+		if (x->nnoerr)
+			printf("    outside the domain: %ld input%s where an error the "
+			    "program does not check for would happen, e.g. %s\n",
+			    x->nnoerr, x->nnoerr == 1 ? "" : "s", x->noerr_example);
+		if (x->example)
+			printf("    e.g. %s\n", x->example);
+		rep_obj("macro");
+		rep_str("entry", x->entry);
+		rep_int("line", x->line);
+		rep_bool("applied", apply);
+		rep_str("what", x->summary);
+		rep_str("proof", "exhaustive");
+		rep_int("inputs", x->points);
+		rep_int("undefined", x->nub);
+		rep_int("unchecked_errors", x->nnoerr);
+		rep_num("cost_before", x->cost0);
+		rep_num("cost_after", x->cost1);
+		rep_num("cost_optimize", x->costn);
+		rep_str("code", x->func);
+		rep_end();
+		if (!apply) {
+			printf("    code (not applied):\n");
+			print_lines("      ", x->func, 60);
+			continue;
+		}
+		{
+			/* into c optimize's output: the entry's span there */
+			struct cf_unit u2;
+			uint32_t from, to;
+			int j, done = 0;
+			if (load(&u2, r->out.p, path, o->t)) {
+				for (j = 0; j < u2.nfn && !done; j++) {
+					uint32_t fn = u2.fns[j], s = (uint32_t)u2.A.iv[fn];
+					if (u2.tk.file[u2.A.t0[fn]] == 0 &&
+					    !strcmp(sym_str(u2.S.name[s]), x->entry) &&
+					    cf_span(&u2, fn, &from, &to)) {
+						struct sbuf nb = {0};
+						sb_printf(&nb, "%.*s", (int)from, r->out.p);
+						sb_puts(&nb, x->func);
+						sb_puts(&nb, r->out.p + to);
+						free(r->out.p);
+						r->out = nb;
+						done = 1;
+					}
+				}
+				cf_unit_free(&u2);
+			}
+			if (!done) {
+				sb_clear(&r->out);
+				sb_puts(&r->out, x->text);
+			}
+		}
+	}
+	cf_macro_free(m, n);
+	if (na)
+		cf_arch_free(&ar, 1);
 }
 
 void
@@ -494,6 +691,7 @@ cfront_run(const char *src, const char *path, const struct cf_opts *o)
 			}
 	}
 	rep_end();
+	macro_section(src, path, o, &r);
 	if (rep.n)
 		fputs(rep.p, stdout);
 	if (o->check || o->bench)
@@ -597,7 +795,33 @@ parse_opts(char *s, struct cf_opts *o, char *file, size_t fn, int *lower)
 			o->assume[o->nassume].lo = strtoll(a, NULL, 0);
 			o->assume[o->nassume].hi = strtoll(b, NULL, 0);
 			o->nassume++;
-		} else if (!strcmp(w, "wrapv"))
+		} else if (!strcmp(w, "contract")) {
+			static char *ctext;
+			w = strtok_r(NULL, " \t", &save);
+			free(ctext);
+			ctext = w ? slurp(w) : NULL;
+			if (ctext == NULL) {
+				char m[160];
+				snprintf(m, sizeof m, "c: contract FILE (cannot read "
+				    "%.100s)", w ? w : "");
+				printf("error: %s\n", m);
+				rep_error("c_option", m);
+				return 0;
+			}
+			o->contract = ctext;
+		} else if (!strcmp(w, "mpoints")) {
+			w = strtok_r(NULL, " \t", &save);
+			o->mpoints = w ? atol(w) : 0;
+			if (o->mpoints < 1 || o->mpoints > (1L << 24)) {
+				printf("error: c: mpoints N (1 .. 16777216)\n");
+				rep_error("c_option", "c: mpoints N (1 .. 16777216)");
+				return 0;
+			}
+		} else if (!strcmp(w, "macro"))
+			o->macro = 1;
+		else if (!strcmp(w, "nomacro"))
+			o->nomacro = 1;
+		else if (!strcmp(w, "wrapv"))
 			o->wrapv = 1;
 		else if (!strcmp(w, "check"))
 			o->check = 1;
@@ -714,6 +938,15 @@ cfront_line(const char *line)
 		fail("c: optimize, lower or targets");
 	if (!parse_opts(w, &o, file, sizeof file, &lower))
 		return 1;
+	sb_clear(&ctail);
+	if (o.contract) {
+		char err[300];
+		if (!cf_contract_tail(o.contract, &ctail, err, sizeof err)) {
+			printf("error: c: %s\n", err);
+			rep_error("c_contract", err);
+			return 1;
+		}
+	}
 	if (file[0]) {
 		src = slurp(file);
 		if (src == NULL)
