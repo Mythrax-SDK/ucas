@@ -2081,6 +2081,173 @@ struct_name(uint32_t st)
 	return b;
 }
 
+/*
+ * Hot/cold splitting (structure splitting: Chilimbi, Davidson, Larus,
+ * PLDI 1999; Hundt et al., CGO 2006): the fields accessed less than a
+ * tenth as often as the hottest go to a struct of their own behind a
+ * pointer, so the hot ones share fewer lines.  Only when every object
+ * of the struct is an element of one global array (as the runs saw):
+ * the cold parts are then a parallel array, the pointers set at the
+ * start of main.
+ */
+static int
+prop_split(const char *src, uint32_t st, struct arch_cand *cd, int div)
+{
+	struct slayout L;
+	uint32_t arr = 0, n, d, f0, f1, dummy, from, to, t, kw, mfn, mb0, mb1;
+	long acc[SL_MAXF], top = 0;
+	int k, cold[SL_MAXF], ncold = 0, nhot = 0;
+	unsigned csize = 0;
+	struct arch_edit ed[512];
+	int ne = 0, z;
+	struct sbuf b = {0}, cb = {0};
+	const char *tag, *an;
+	int64_t cnt;
+
+	if (!D.ismain || !slayout_get(st, &L) || !CT.tag[st])
+		return 0;
+	tag = sym_str(CT.tag[st]);
+	for (k = 0; k < L.nf; k++) {
+		int sl = L.slot[k];
+		acc[k] = sl >= 0 ? OB.facc[sl] : 0;
+		top = acc[k] > top ? acc[k] : top;
+		if (sl >= 0) {
+			if (OB.fmixed[sl] || (arr && OB.fobj[sl] != arr))
+				return 0;
+			arr = OB.fobj[sl];
+		}
+		if (CT.fbits[L.f[k]])
+			return 0;
+	}
+	if (!arr || top == 0)
+		return 0;
+	arr--;
+	if (CT.kind[SM.ty[arr]] != CT_ARRAY || ct_unqual(CT.base[SM.ty[arr]]) !=
+	    st || (cnt = CT.count[SM.ty[arr]]) < 2)
+		return 0;
+	for (k = 0; k < L.nf; k++) {
+		cold[k] = acc[k] * div < top;
+		if (cold[k]) {
+			ncold++;
+			csize += CT.size[CT.fty[L.f[k]]];
+		} else
+			nhot++;
+	}
+	if (!ncold || !nhot || csize < 16)
+		return 0;
+	/* no copies of the struct, no struct values passed */
+	for (n = 1; n < AM.n; n++) {
+		if ((AM.kind[n] == CA_ASSIGN || AM.kind[n] == CA_COMPOUND) &&
+		    ct_unqual(AM.ty[n]) == st)
+			return 0;
+		if (AM.kind[n] == CA_DECL && ct_unqual(SM.ty[AM.iv[n]]) == st)
+			return 0;
+	}
+	d = SM.decl[arr];
+	if (!d || AM.kind[d] != CA_DECL || AM.a[d] || !cf_span(M.u, d, &f0, &f1))
+		return 0;
+	/* the struct's statement: where the cold struct goes before it */
+	kw = L.lb;
+	while (kw > 0) {
+		size_t l;
+		const char *x = cf_tok_text(M.u, kw - 1, &l);
+		if (M.u->tk.kind[kw - 1] == CK_ID && ((l == 6 && (!memcmp(x,
+		    "struct", 6) || !memcmp(x, "static", 6))) || (l == 7 &&
+		    !memcmp(x, "typedef", 7)) || M.u->tk.sym[kw - 1] == CT.tag[st]))
+			kw--;
+		else
+			break;
+	}
+	if (!tok_span(kw, &from, &dummy) || !tok_span(L.lb, &dummy, &dummy) ||
+	    !tok_span(L.rb, &dummy, &to))
+		return 0;
+	/* main's body: where the pointers are set */
+	{
+		uint32_t ms = func_named("main");
+		if (ms == NOTOK || !(mfn = SM.decl[ms]) ||
+		    !cf_tspan(M.u, AM.t0[AM.a[mfn]], AM.t0[AM.a[mfn]], &mb0, &mb1))
+			return 0;
+	}
+	an = sym_str(SM.name[arr]);
+	sb_printf(&cb, "struct ucas_cold_%s {\n", tag);
+	for (k = 0; k < L.nf; k++)
+		if (cold[k]) {
+			sb_puts(&cb, "\t");
+			ct_str(&cb, CT.fty[L.f[k]], sym_str(CT.fname[L.f[k]]));
+			sb_puts(&cb, ";\n");
+		}
+	sb_puts(&cb, "};\n");
+	ed[ne].from = from;
+	ed[ne].to = from;
+	ed[ne++].with = cb.p;
+	{
+		uint32_t lb0;
+		(void)tok_span(L.lb, &lb0, &dummy);
+		sb_puts(&b, "{\n");
+		for (k = 0; k < L.nf; k++)
+			if (!cold[k]) {
+				sb_puts(&b, "\t");
+				ct_str(&b, CT.fty[L.f[k]], sym_str(CT.fname[L.f[k]]));
+				sb_puts(&b, ";\n");
+			}
+		sb_printf(&b, "\tstruct ucas_cold_%s *ucas_cold;\n}", tag);
+		ed[ne].from = lb0;
+		ed[ne].to = to;
+		ed[ne++].with = b.p;
+	}
+	{
+		struct sbuf a2 = {0};
+		sb_printf(&a2, "\nstatic struct ucas_cold_%s ucas_cold_%s[%lld];", tag,
+		    an, (long long)cnt);
+		ed[ne].from = f1;
+		ed[ne].to = f1;
+		ed[ne++].with = a2.p;
+	}
+	{
+		struct sbuf a3 = {0};
+		sb_printf(&a3, "\n\t{\n\t\tlong ucas_k;\n\t\tfor (ucas_k = 0; "
+		    "ucas_k < %lld; ucas_k++)\n\t\t\t%s[ucas_k].ucas_cold = "
+		    "&ucas_cold_%s[ucas_k];\n\t}", (long long)cnt, an, an);
+		ed[ne].from = mb1;
+		ed[ne].to = mb1;
+		ed[ne++].with = a3.p;
+	}
+	/* every access to a cold field goes through the pointer */
+	for (n = 1; n < AM.n && ne < 510; n++) {
+		uint32_t fx;
+		if (AM.kind[n] != CA_MEMBER && AM.kind[n] != CA_ARROW)
+			continue;
+		for (k = 0; k < L.nf && L.f[k] != (uint32_t)AM.iv[n]; k++)
+			;
+		if (k == L.nf || !cold[k])
+			continue;
+		t = AM.t1[n];
+		if (!tok_span(t, &fx, &dummy))
+			goto no;
+		ed[ne].from = fx;
+		ed[ne].to = fx;
+		ed[ne++].with = strdup("ucas_cold->");
+	}
+	if (ne >= 510)
+		goto no;
+	cd->src = splice_n(src, ed, ne);
+	for (z = 0; z < ne; z++)
+		free(ed[z].with);
+	if (!cd->src)
+		return 0;
+	cd->kind = 14;
+	snprintf(cd->what, sizeof cd->what, "split %s: %d cold field%s (%u bytes, "
+	    "accessed under 1/%d as often as the hottest) behind a pointer, "
+	    "their storage a parallel array of %s", struct_name(st), ncold,
+	    ncold == 1 ? "" : "s", csize, div, an);
+	cd->narr = ncold;
+	return 1;
+no:
+	for (z = 0; z < ne; z++)
+		free(ed[z].with);
+	return 0;
+}
+
 /* the candidates for struct st: up to 5 */
 static int
 prop_struct(const char *src, uint32_t st, struct arch_cand *cd, int max)
@@ -2316,7 +2483,7 @@ arch_entry(const char *src, const char *path, const struct cf_opts *o,
 	r->cost0 = cost;
 	best = cost;
 	for (round = 0; round < 6; round++) {
-		struct arch_cand cd[OB_FNS + OB_SITES + 48];
+		struct arch_cand cd[OB_FNS + OB_SITES + 64];
 		int nc = 0, k, bi = -1;
 		double bc = best;
 		struct cf_unit u;
@@ -2398,6 +2565,23 @@ arch_entry(const char *src, const char *path, const struct cf_opts *o,
 					memset(&cd[nc + q], 0, sizeof cd[0]);
 				got = prop_struct(cur, sts[z], &cd[nc], 5);
 				nc += got;
+				{
+					/* thresholds 1/2, 1/4, 1/8 of the hottest: each
+					 * different cold set a candidate */
+					int dv, lastcold = -1;
+					for (dv = 2; dv <= 8; dv *= 2) {
+						memset(&cd[nc], 0, sizeof cd[0]);
+						if (prop_split(cur, sts[z], &cd[nc], dv)) {
+							if (cd[nc].narr == lastcold) {
+								free(cd[nc].src);
+								cd[nc].src = NULL;
+								continue;
+							}
+							lastcold = cd[nc].narr;
+							nc++;
+						}
+					}
+				}
 			}
 		}
 		/* the functions to rebuild over their whole parameter types */

@@ -444,6 +444,8 @@ static struct mc_ob {
 	uint8_t fset[256], fnonint[256];
 	int64_t fmin[256], fmax[256];
 	uint32_t aff[256][256];
+	uint32_t fobj[256];	/* the global whose object it was in + 1 */
+	uint8_t fmixed[256];	/* in other objects too (or not a global) */
 	uint64_t rbase[8];
 	int rslot[8], rpos;
 	/* arrays: the range of the integers stored in each */
@@ -1704,6 +1706,18 @@ ob_field(uint64_t a, uint32_t f, int store, int isint, int64_t v)
 		OB.nfld++;
 	}
 	OB.facc[k]++;
+	{
+		uint32_t ob = AOBJ(a), sy = 0;
+		if (ob && ob < M.no && M.o[ob].kind == MO_VAR &&
+		    SM.kind[M.o[ob].sym] == CS_GLOBAL && M.gobj[M.o[ob].sym] == ob)
+			sy = M.o[ob].sym + 1;
+		if (!sy)
+			OB.fmixed[k] = 1;
+		else if (!OB.fobj[k])
+			OB.fobj[k] = sy;
+		else if (OB.fobj[k] != sy)
+			OB.fmixed[k] = 1;
+	}
 	if (store) {
 		if (!isint)
 			OB.fnonint[k] = 1;
