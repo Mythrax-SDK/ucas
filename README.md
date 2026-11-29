@@ -2563,10 +2563,25 @@ table in a u64 constant is find's only: the writer writes 32-bit
 words).  What
 the rewrite drops but something else reads (a compare the optimizer
 shares between two chains) stays, and its price is added to the new
-form's.  A chain written as nested `?:` becomes branches and phis, which
-this does not read.  These go in the report's "divisibility tests and
-maps of one value" section (tests/idmaps_spv.ucas,
-tests/idmaps2_spv.ucas).
+form's.  A chain written as nested `?:` becomes branches and phis where
+an arm is not a constant or a variable, and spirv-opt -O leaves them: a
+phi at a selection merge is read as a select on its header's
+condition, each way in on the side of the branch it comes through
+(structured control flow enters a construct only through its header).
+Through such a phi only a rewrite of its whole value is taken, and only
+from values computed before the selection (what a side computes is
+there on that side only); it is written after the merge's phis, and
+what the module computes of it there already (a map's key) is taken,
+not written again.  When
+nothing is left on the selection's sides then (each instruction there
+read into the map and read by nothing else) and its merge has no other
+phi, its branch's condition, and those of the selections nested on its
+sides, become true, and what only they read goes too: a BC7 encoder's
+`want = m == 3u ? 3u : m == 2u ? 5u : 1u` on `m = choice & 7u` is
+`0x11113511 >> (m << 2) & 15`, 7.375 -> 6 under gt1030.  These go in the
+report's "divisibility tests and maps of one value" section
+(tests/idmaps_spv.ucas, tests/idmaps2_spv.ucas,
+tests/selecttable_spv.ucas).
 
 A fourth root is a sum, OpIAdd or OpISub of 32 bits that no other add
 reads, or that several read (it is then a sum of its own, so a value

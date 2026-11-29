@@ -1,5 +1,5 @@
 > spvsimplify nofile
-simplify: 522 SPIR-V instructions, 0 rewrites proved by SAT (bit-precise: equal for every input), 1 map of one value made a table or a multiply (derived, below), 2 dead instructions removed
+simplify: 522 SPIR-V instructions, 0 rewrites proved by SAT (bit-precise: equal for every input), 1 map of one value made a table or a multiply (derived, below), 1 dead instruction removed
   integer arithmetic cost under gt1030 (each instruction once): 5 -> 4 (-20.0%)
   by kind:
        1  a map of one small-range value as a table or a multiply and a shift  -1
@@ -14,15 +14,15 @@ simplify: 522 SPIR-V instructions, 0 rewrites proved by SAT (bit-precise: equal 
       %x & 1 == 0 ? 1 : 0 at %x & 1 = 0..1 is [1, 0] (evaluated at each of the 2)
       bits [1*i, 1*i + 1) of 0x1 hold the value at %x & 1 = i: shifting right by %x & 1 and masking reads it
   proved; the operands' definitions were expanded up to 16 levels, the rest (loads, loop phis, spec constants) are free inputs
-  (nofile: simplified.spvasm, 15524 bytes, checksum 369716a1)
+  (nofile: simplified.spvasm, 15508 bytes, checksum 51aa4115)
 recognised in the inputs (nothing is proposed for them): flat %in (the provoking vertex's value, one a primitive)
 advice (changes outside the module; nothing here is rewritten), priced under gt1030:
   once a primitive: 3 instructions costing 4 every pixel read only flat inputs and values of the draw
     a flat input is the provoking vertex's output, the same at every pixel of the primitive: computed in the vertex shader and passed as 1 flat output, each pixel reads the value it computes now (no interpolation)
     not priced: gt1030 has no price for a vertex or for a varying, so nothing says when 4 a pixel is worth 4 a vertex and 1 more flat varying
-    %ucas_d524 = OpBitwiseAnd %uint %ucas_d523 %uint_1   (4)
+    %ucas_d523 = OpBitwiseAnd %uint %ucas_d522 %uint_1   (4)
 > spvsimplify nofile
-simplify: 1126 SPIR-V instructions, 0 rewrites proved by SAT (bit-precise: equal for every input), 1 map of one value made a table or a multiply (derived, below), 2 dead instructions removed
+simplify: 1126 SPIR-V instructions, 0 rewrites proved by SAT (bit-precise: equal for every input), 1 map of one value made a table or a multiply (derived, below), 1 dead instruction removed
   integer arithmetic cost under gt1030 (each instruction once): 5 -> 4 (-20.0%)
   by kind:
        1  a map of one small-range value as a table or a multiply and a shift  -1
@@ -37,10 +37,10 @@ simplify: 1126 SPIR-V instructions, 0 rewrites proved by SAT (bit-precise: equal
       %x & 1 == 0 ? 1 : 0 at %x & 1 = 0..1 is [1, 0] (evaluated at each of the 2)
       bits [1*i, 1*i + 1) of 0x1 hold the value at %x & 1 = i: shifting right by %x & 1 and masking reads it
   proved; the operands' definitions were expanded up to 16 levels, the rest (loads, loop phis, spec constants) are free inputs
-  (nofile: simplified.spvasm, 33750 bytes, checksum 77d7b541)
+  (nofile: simplified.spvasm, 33732 bytes, checksum 3ca430e1)
 recognised in the inputs (nothing is proposed for them): flat %in (the provoking vertex's value, one a primitive)
 advice (changes outside the module; nothing here is rewritten), priced under gt1030:
   once a primitive: 3 instructions costing 4 every pixel read only flat inputs and values of the draw
     a flat input is the provoking vertex's output, the same at every pixel of the primitive: computed in the vertex shader and passed as 1 flat output, each pixel reads the value it computes now (no interpolation)
     not priced: gt1030 has no price for a vertex or for a varying, so nothing says when 4 a pixel is worth 4 a vertex and 1 more flat varying
-    %ucas_d1128 = OpBitwiseAnd %uint %ucas_d1127 %uint_1   (4)
+    %ucas_d1127 = OpBitwiseAnd %uint %ucas_d1126 %uint_1   (4)
