@@ -377,30 +377,36 @@ lut_ops(nid e)
 	    (N.b[e] ? lut_ops(N.b[e]) : 0);
 }
 
-/* one layout: entries less off, bw bits each, in a W-bit constant, the
- * key itself the index when direct (else less lo); 0 when an entry does
- * not read back */
+/* one layout of nt tables (the second picked where sel holds): entries
+ * less off, bw bits each, in a W-bit constant, the key itself the index
+ * when direct (else less lo); 0 when an entry does not read back */
 static nid
-lut_build(const int64_t *v, int K, int64_t lo, nid x, ty_t t, int64_t off,
-    int bw, int W, int direct, uint64_t *Cout)
+lut_build(const int64_t *v, int K, int nt, nid sel, int64_t lo, nid x,
+    ty_t t, int64_t off, int bw, int W, int direct, uint64_t *Cout)
 {
 	ty_t T = TY(K_UINT, W);
-	uint64_t C = 0, bmask = (1ULL << bw) - 1;
-	int base = direct ? (int)lo : 0, i;
-	nid idx, sh, r, to;
+	uint64_t C[2] = {0, 0}, bmask = (1ULL << bw) - 1;
+	int base = direct ? (int)lo : 0, i, q;
+	nid idx, sh, r, to, k;
 
-	for (i = 0; i < K; i++)
-		C |= (uint64_t)(v[i] - off) << (bw * (i + base));
-	/* what is built is what is claimed: read every entry back */
-	for (i = 0; i < K; i++)
-		if ((int64_t)((C >> (bw * (i + base))) & bmask) + off != v[i])
-			return 0;
+	for (q = 0; q < nt; q++) {
+		const int64_t *u = v + (size_t)q * K;
+		for (i = 0; i < K; i++)
+			C[q] |= (uint64_t)(u[i] - off) << (bw * (i + base));
+		/* what is built is what is claimed: read every entry back */
+		for (i = 0; i < K; i++)
+			if ((int64_t)((C[q] >> (bw * (i + base))) & bmask) + off != u[i])
+				return 0;
+	}
 	idx = mk_cast(T, direct ? x : lo < 0 ? mk_bin(O_ADD, x,
 	    mk_const_i(N.ty[x], -lo)) : mk_bin(O_SUB, x, mk_const_i(N.ty[x],
 	    lo)));
 	sh = bw == 1 ? idx : pow2(bw) ? mk_bin(O_SHL, idx, mk_const_i(T,
 	    ilog2u((uint64_t)bw))) : mk_bin(O_MUL, idx, mk_const_i(T, bw));
-	r = mk_bin(O_SHR, mk_const_i(T, (int64_t)C), sh);
+	k = mk_const_i(T, (int64_t)C[0]);
+	if (nt == 2)
+		k = mk_sel(sel, mk_const_i(T, (int64_t)C[1]), k);
+	r = mk_bin(O_SHR, k, sh);
 	if (t == TY_BOOL)
 		to = mk_cast(t, r);	/* a bool is the low bit */
 	else {
@@ -408,7 +414,8 @@ lut_build(const int64_t *v, int K, int64_t lo, nid x, ty_t t, int64_t off,
 		if (off)
 			to = mk_bin(O_ADD, to, mk_const_i(t, off));
 	}
-	*Cout = C;
+	Cout[0] = C[0];
+	Cout[1] = C[1];
 	return to;
 }
 
@@ -423,17 +430,19 @@ lut_build(const int64_t *v, int K, int64_t lo, nid x, ty_t t, int64_t off,
  * entry and priced under the active model; the cheapest is returned, on
  * a tie the one with fewer operations, then the narrower constant, then
  * the first tried.  L->alts lists the others with their prices.  C has
- * at most maxw bits (32 or 64); 0 when no layout fits them.
+ * at most maxw bits (32 or 64); 0 when no layout fits them.  With nt = 2,
+ * v holds two tables of K values, and the constant read is the second's
+ * where sel holds, the first's elsewhere, both in one layout (L->C2).
  */
 nid
-idrw_lut(const int64_t *v, int K, int64_t lo, nid x, ty_t t, int maxw,
-    struct idrw_lut *L)
+idrw_lut_n(const int64_t *v, int K, int nt, nid sel, int64_t lo, nid x,
+    ty_t t, int maxw, struct idrw_lut *L)
 {
 	int64_t vmin, vmax, offs[2];
 	int noff, o, i, nl = 0, best = -1;
 	struct {
 		nid to;
-		uint64_t C;
+		uint64_t C[2];
 		int64_t off;
 		int bw, W, direct, ops;
 		float cost;
@@ -445,7 +454,7 @@ idrw_lut(const int64_t *v, int K, int64_t lo, nid x, ty_t t, int maxw,
 	if (K < 2 || lo <= -(1LL << 31))
 		return 0;
 	vmin = vmax = v[0];
-	for (i = 1; i < K; i++) {
+	for (i = 1; i < K * nt; i++) {
 		if (v[i] < vmin)
 			vmin = v[i];
 		if (v[i] > vmax)
@@ -478,14 +487,16 @@ idrw_lut(const int64_t *v, int K, int64_t lo, nid x, ty_t t, int maxw,
 			for (d = 1; d >= 0; d--) {
 				int W = d ? Wd : Wr;
 				nid to;
-				uint64_t C;
+				uint64_t C[2];
 				if (!W || nl == 8)
 					continue;
-				to = lut_build(v, K, lo, x, t, offs[o], bw, W, d, &C);
+				to = lut_build(v, K, nt, sel, lo, x, t, offs[o], bw, W, d,
+				    C);
 				if (!to)
 					continue;
 				lay[nl].to = to;
-				lay[nl].C = C;
+				lay[nl].C[0] = C[0];
+				lay[nl].C[1] = C[1];
 				lay[nl].off = offs[o];
 				lay[nl].bw = bw;
 				lay[nl].W = W;
@@ -509,7 +520,8 @@ idrw_lut(const int64_t *v, int K, int64_t lo, nid x, ty_t t, int maxw,
 			    "", lay[i].bw, lay[i].off ? " less the least value" :
 			    "", lay[i].W == 64 ? " in a u64" : "", lay[i].direct ?
 			    "" : " from lo", (double)lay[i].cost);
-	L->C = lay[best].C;
+	L->C = lay[best].C[0];
+	L->C2 = lay[best].C[1];
 	L->off = lay[best].off;
 	L->bw = lay[best].bw;
 	L->W = lay[best].W;
@@ -518,6 +530,13 @@ idrw_lut(const int64_t *v, int K, int64_t lo, nid x, ty_t t, int maxw,
 	snprintf(L->alts, sizeof L->alts, "%s", sb_str(&alt));
 	free(alt.p);
 	return lay[best].to;
+}
+
+nid
+idrw_lut(const int64_t *v, int K, int64_t lo, nid x, ty_t t, int maxw,
+    struct idrw_lut *L)
+{
+	return idrw_lut_n(v, K, 1, 0, lo, x, t, maxw, L);
 }
 
 static int map_lut_w(struct ivc *c, nid root, const struct mapv *m, int maxw,
@@ -925,6 +944,144 @@ map_try(struct ivc *c, nid root, struct mapv *m, int slot, struct irw **out,
 	return added;
 }
 
+/* slot s takes two values (a bool, or a range of two): them, else 0 */
+static int
+two_values(const struct ivc *c, int s, int64_t *lo, int64_t *hi)
+{
+	const struct param *p = &c->g.p[s];
+
+	if (p->ty == TY_BOOL) {
+		*lo = 0;
+		*hi = 1;
+		return 1;
+	}
+	if (!TY_ISINT(p->ty) || !p->ranged || p->hi - p->lo != 1)
+		return 0;
+	*lo = p->lo;
+	*hi = p->hi;
+	return 1;
+}
+
+/*
+ * A map of a small-range parameter (slot ks) and one that takes two
+ * values (slot ss): for each of those, the table of the key, both in one
+ * layout, the constant picked by a select on the second (idrw_lut_n); the
+ * values are read at every point of the two.
+ */
+static int
+map2_try(struct ivc *c, nid root, nid n, const nid *var, int ks, int ss,
+    struct irw **out, int *cnt, int *cap)
+{
+	const struct param *pk = &c->g.p[ks], *ps = &c->g.p[ss];
+	int64_t slo, shi, *v, *in_i;
+	double *in_r;
+	struct plan p;
+	struct idrw_lut L;
+	struct irw *rw;
+	struct sbuf pf = {0};
+	char what[240], cond[240];
+	int K, q, base, i, ok = 1, nt, maxw;
+	ty_t t = N.ty[n];
+	nid sel, to = 0;
+
+	if (!two_values(c, ss, &slo, &shi) || !pk->ranged || pk->ty == TY_BOOL ||
+	    pk->hi - pk->lo < 1 || pk->hi - pk->lo >= MAP_POINTS ||
+	    pk->lo <= -(1LL << 31) || pk->hi >= (1LL << 32))
+		return 0;
+	if (t == TY_LIT) {
+		if (n != root)
+			return 0;
+		t = TY_INT;
+	}
+	K = (int)(pk->hi - pk->lo + 1);
+	v = xmalloc((size_t)2 * K * sizeof *v);
+	in_i = xcalloc((size_t)MAXP * CH, sizeof *in_i);
+	in_r = xcalloc((size_t)MAXP * CH, sizeof *in_r);
+	plan_build(&p, &n, 1, 0);
+	for (q = 0; q < 2 && ok; q++)
+		for (base = 0; ok && base < K; base += CH) {
+			int np = K - base < CH ? K - base : CH;
+			for (i = 0; i < np; i++) {
+				in_i[(size_t)ks * CH + i] = pk->lo + base + i;
+				in_i[(size_t)ss * CH + i] = q ? shi : slo;
+			}
+			plan_run(&p, (uint32_t)np, in_i, in_r);
+			for (i = 0; i < np && ok; i++) {
+				if (COLF(&p, p.root[0])[i] & F_UNDEF)
+					ok = 0;
+				v[(size_t)q * K + base + i] = COLI(&p, p.root[0])[i];
+			}
+		}
+	plan_free(&p);
+	free(in_i);
+	free(in_r);
+	/* where both tables are one, the map does not read the second */
+	nt = ok && memcmp(v, v + K, (size_t)K * sizeof *v) ? 2 : 1;
+	sel = ps->ty == TY_BOOL ? var[ss] : mk_bin(O_NE, var[ss],
+	    mk_const_i(ps->ty, slo));
+	/* the cheapest, and where it is a u64 the cheapest u32 too (map_lut) */
+	for (maxw = 64; ok && maxw >= 32; maxw -= 32) {
+		int bw;
+		if (!(to = idrw_lut_n(v, K, nt, sel, pk->lo, var[ks], t, maxw, &L)))
+			break;
+		bw = L.bw;
+		if (nt == 2)
+			snprintf(what, sizeof what, "the map %s of %s and %s as two "
+			    "tables in one %sconstant each, %s picking one (%d entries "
+			    "of %d bit%s)", sstr(n), sstr(var[ks]), sstr(var[ss]),
+			    L.W == 64 ? "u64 " : "", sstr(var[ss]), K, bw, bw > 1 ?
+			    "s" : "");
+		else
+			snprintf(what, sizeof what, "the map %s of %s and %s as a "
+			    "table of %s in one %sconstant, %s not read (%d entries of "
+			    "%d bit%s)", sstr(n), sstr(var[ks]), sstr(var[ss]),
+			    sstr(var[ks]), L.W == 64 ? "u64 " : "", sstr(var[ss]), K, bw,
+			    bw > 1 ? "s" : "");
+		snprintf(cond, sizeof cond, "%s in [%lld, %lld] (its range), %s in "
+		    "{%lld, %lld}", sstr(var[ks]), (long long)pk->lo,
+		    (long long)pk->hi, sstr(var[ss]), (long long)slo,
+		    (long long)shi);
+		sb_clear(&pf);
+		for (q = 0; q < 2; q++) {
+			sb_printf(&pf, "%s%s at %s = %lld, %s = %lld..%lld: [", q ? "\n" :
+			    "", sstr(n), sstr(var[ss]), (long long)(q ? shi : slo),
+			    sstr(var[ks]), (long long)pk->lo, (long long)pk->hi);
+			for (i = 0; i < K && i < MAP_LISTED; i++)
+				sb_printf(&pf, "%s%lld", i ? ", " : "",
+				    (long long)v[(size_t)q * K + i]);
+			if (i < K)
+				sb_printf(&pf, ", ... (%d more)", K - i);
+			sb_puts(&pf, "]");
+		}
+		sb_printf(&pf, " (evaluated at each of the %d)", 2 * K);
+		if (nt == 2)
+			sb_printf(&pf, "\nbits [%d*i, %d*i + %d) of 0x%llx hold the first, "
+			    "of 0x%llx the second%s; the select on %s picks the constant, "
+			    "the shift by %s%s and the mask read it", bw, bw, bw,
+			    (unsigned long long)L.C, (unsigned long long)L.C2, L.off ?
+			    ", each less the least value" : "", sstr(sel), bw > 1 ?
+			    "that many bits times " : "", L.direct ? sstr(var[ks]) :
+			    "the offset from lo");
+		else
+			sb_printf(&pf, "\nbits [%d*i, %d*i + %d) of 0x%llx hold them%s",
+			    bw, bw, bw, (unsigned long long)L.C, L.off ? ", less the "
+			    "least value" : "");
+		if (L.alts[0])
+			sb_printf(&pf, "\nthe read costs %g under %s, the other layouts: "
+			    "%s", (double)L.cost, sym_str(model_active()->name), L.alts);
+		rw = irw_add(out, cnt, cap, root, n, to, what, cond, sb_str(&pf), 1);
+		if (rw) {
+			rw->derived = 1;
+			rw->alt32 = maxw == 32;
+		}
+		if (L.W != 64)
+			break;
+	}
+	free(pf.p);
+	free(v);
+	return to != 0;
+}
+
 /* n's operands onto the stack (a loop's are its own business) */
 static uint32_t
 map_push(nid n, nid *st, uint32_t sp)
@@ -1083,6 +1240,24 @@ idrw_maps(struct ivc *c, nid root, struct irw **out, int *cnt, int *cap)
 			snprintf(m.why, sizeof m.why, "its range");
 			if (c->g.p[slot].ranged && map_try(c, root, &m, slot, out,
 			    cnt, cap)) {
+				took[n] = 1;
+				continue;
+			}
+		} else if (mi[n].ok && mi[n].seed && mi[n].sup &&
+		    __builtin_popcountll(mi[n].sup) == 2) {
+			/* a key and a parameter of two values: a table each */
+			int a = __builtin_ctzll(mi[n].sup), b = 63 -
+			    __builtin_clzll(mi[n].sup), ka, kb;
+			int64_t l2, h2;
+			ka = c->g.p[a].ranged && two_values(c, b, &l2, &h2);
+			kb = c->g.p[b].ranged && two_values(c, a, &l2, &h2);
+			/* both could be keys: the wider range is */
+			if (ka && kb && c->g.p[b].hi - c->g.p[b].lo > c->g.p[a].hi -
+			    c->g.p[a].lo)
+				ka = 0;
+			if ((ka && map2_try(c, root, n, var, a, b, out, cnt, cap)) ||
+			    (!ka && kb && map2_try(c, root, n, var, b, a, out, cnt,
+			    cap))) {
 				took[n] = 1;
 				continue;
 			}
