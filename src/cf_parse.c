@@ -1210,10 +1210,12 @@ find_field(uint32_t st, uint32_t name, uint32_t *ty)
 	return 0;
 }
 
+/* the postfix operators after n, which starts at token t0 (a primary
+ * expression or a compound literal) */
 static uint32_t
-postfix(void)
+postfix_ops(uint32_t t0, uint32_t n)
 {
-	uint32_t t0 = PS.i, n = primary(), m;
+	uint32_t m;
 
 	for (;;) {
 		if (accept("[")) {
@@ -1301,6 +1303,14 @@ postfix(void)
 		} else
 			return n;
 	}
+}
+
+static uint32_t
+postfix(void)
+{
+	uint32_t t0 = PS.i;
+
+	return postfix_ops(t0, primary());
 }
 
 static uint32_t
@@ -1407,7 +1417,7 @@ cast_expr(void)
 			A_.a[n] = a;
 			A_.ty[n] = ty;
 			A_.t1[n] = PS.i - 1;
-			return n;
+			return postfix_ops(t0, n);
 		}
 		a = cast_expr();
 		n = node(CA_CAST, t0);
@@ -2240,9 +2250,9 @@ declarator(uint32_t base, uint32_t *name, uint32_t *ntok, uint32_t *params,
 			*ntok = PS.i;
 		PS.i++;
 		skip_attribute();
-	} else if (TK.kind[PS.i] == CK_ID && is_typedef_name(PS.i) && name &&
-	    !is_at(PS.i + 1, ",") && !is_at(PS.i + 1, ")")) {
-		/* a typedef name redeclared as an object */
+	} else if (TK.kind[PS.i] == CK_ID && is_typedef_name(PS.i) && name) {
+		/* a typedef name redeclared as an object or a member: the
+		 * specifiers already hold a type, so it cannot be another */
 		*name = TK.sym[PS.i];
 		if (ntok)
 			*ntok = PS.i;
@@ -2629,8 +2639,9 @@ stmt(void)
 		perr("inline assembly is not supported");
 	if (is("_Static_assert") || kw23(PS.i, "static_assert"))
 		return declaration(0);
+	/* a typedef name and "(" start a declaration: nid (*enc)[4] = ... */
 	if (starts_type(PS.i) && !(is_typedef_name(PS.i) &&
-	    (is_at(PS.i + 1, "=") || is_at(PS.i + 1, "("))))
+	    is_at(PS.i + 1, "=")))
 		return declaration(0);
 	n = node(CA_EXPR, t0);
 	a = expr();

@@ -1,6 +1,6 @@
 /* What a program of its own size needs from the frontend (README "C
  * frontend"): the system headers' declarations, GNU's builtins and
- * __int128.
+ * __int128, and declarations C allows that read like expressions.
  * tests/cfsys.ucas lowers them. */
 #include <setjmp.h>
 #include <stdarg.h>
@@ -16,9 +16,10 @@
 typedef uint32_t nid;
 typedef unsigned __int128 u128;
 
+/* a member named like a typedef */
 struct table {
 	uint32_t name;
-	int count, cap;
+	int nid, cap;
 };
 static struct table bases[4];
 static jmp_buf on_error;
@@ -55,6 +56,17 @@ uint64_t mulhi(uint64_t a, uint64_t b) { return (uint64_t)(((u128)a * b) >> 64);
 int low_bit(uint32_t x) { return x ? __builtin_ctz(x) : 32; }
 int ones(uint64_t x) { return __builtin_popcountll(x); }
 int sum_fits(int a, int b) { int r; return !__builtin_add_overflow(a, b, &r); }
+
+/* a compound literal subscripted, and a declarator in parentheses after a
+ * typedef name */
+int partner(int k) { return (int[]){1, 0, 3, 2, 5, 4, 7, 6}[k & 7]; }
+nid first_row(void)
+{
+	nid (*rows)[4] = calloc(2, sizeof *rows);
+	nid r = rows ? rows[0][0] : 0;
+	free(rows);
+	return r;
+}
 
 /* the library's declarations */
 double seconds(void)
