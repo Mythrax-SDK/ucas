@@ -1,0 +1,232 @@
+# Macro rewrites: whole programs rebuilt from what they do
+
+`c optimize` proves local rewrites: a value, a loop, a switch.  The
+macro rewrite changes the structure of a whole program instead, by
+observing every input it may take and the output it is meant to give,
+and building the cheapest program with the same input-output behaviour.
+The result is not meant to be read.  It is tied to the cost model, and
+it is destructive: an enum can become one expression that happens to
+give the same value, and a parser can become a decision tree over its
+input's characters.  So it is off by default.  `c optimize` runs it and
+shows it as a hint, with its code, only when the cost model says it
+beats what `c optimize` does without it.  The option `macro` applies it
+wherever it is cheaper than the original.
+
+Code: `src/cf_macro.c` (the contract, the interpreter, the synthesis,
+validation), `src/cf_arch.inc` (the architecture rewrites), the commands
+in `src/cf_cmd.c`.  Tests: `tests/cfmacro.ucas`, `tests/cfront/macro*.c`
+and their contracts `macro*.ucm`.
+
+## The whitelist: a contract
+
+What ruins a compiler's knowledge is code it cannot see: an unknown
+function may do anything, so nothing can be assumed across a call.  Rust
+gets exclusivity from its semantics.  C does not, so ucas turns the
+problem around: **nothing outside the translation unit is assumed, and
+everything outside it must be declared**.
+
+- Every input the entry reads (its parameters, `argc`, an `argv[K]`
+  string, an extern global) must have a bound.  An input without one is
+  any value its type allows, so the rewrite is refused the moment the
+  program reads it.  The refusal names the input and the line.
+- Every function called that is not defined in the unit must be
+  modelled, in a pure way:
+  - `model PROTO = EXPR` (a C expression of its parameters) or
+    `model PROTO { BODY }`.  The interpreter checks the model is pure
+    while it runs: it may not write memory it did not allocate, write
+    output or call a hole.
+  - `order PROTO [= EXPR]`: an **ordering hole**, the only effect
+    allowed.  Its calls are events whose order and arguments are part of
+    the output (integers by value, `char *` by their bytes).  It does not
+    clobber memory (the frame condition of separation logic: Reynolds,
+    LICS 2002), so a mutator such as `mremap` is a hole that changes
+    nothing the program can see.  Its result, if used, has a pure model.
+- What C's library does is known ahead of time and built in (ISO/IEC
+  9899:2011, clause 7): `strlen`, `strcmp`, `mem*`, `str*`, `malloc` and
+  `free`, the ctype functions, `atoi`, `strtol`, the `printf` family,
+  `exit`, `abort`, the correctly rounded `math.h` functions.
+- **An error not checked for is assumed not to happen.**  A `malloc`
+  whose result is never compared with a null pointer does not fail.  If
+  `errno` is never read, the inputs on which `strtol` would set `ERANGE`
+  are outside the domain.  An error that *is* checked is one the program
+  expects; the rewrite is refused until the contract says
+  `assume malloc ok`.  Inputs on which the original has undefined
+  behaviour are outside the domain too.  Both kinds are counted in the
+  report, with an example.  On how much a compiler may exploit such
+  assumptions: Wang et al., SOSP 2013.
+
+```
+# tests/cfront/macro2.ucm
+input argc 2 2
+input argv[1] str 1 2 '0' '9'            # length 1..2, characters '0'..'9'
+model int clampi(int x, int lo, int hi) = x < lo ? lo : x > hi ? hi : x
+order void log_event(int code, const char *what)
+```
+
+Directives: `entry NAME`, `input NAME LO HI`,
+`input NAME str LMIN LMAX CLO CHI`, `model`, `order`,
+`assume NAME ok`, `points N` (the domain's cap, 65536), `steps N` (one
+run's cap).  `assume NAME LO HI` given on the command line counts as an
+input.  A contract's models are also handed to the ordinary `c optimize`
+(as a file preprocessed after the main one), so its lowering inlines
+them.
+
+## The macro rewrite
+
+1. **Run everything.**  A C interpreter (C99 on LP64 x86-64: the same
+   promotions, conversions and wrap as the lowering, and every UB a
+   stop) runs the entry on every input of the domain.  A run's trace is
+   its output: the bytes on stdout and stderr (adjacent writes merged),
+   the calls of the holes and their arguments, and how it ended (return
+   value, `exit` status, `abort`).  String literals and const globals
+   are built once, as a loader would, and are not charged to the runs.
+2. **Group the behaviours.**  Traces are grouped by their skeleton: the
+   events, and each output's text with its decimal numbers and echoed
+   input strings abstracted.  So "unknown command %s" is one group and
+   the usage message another.
+3. **Fit every value** of a group as a function of the inputs'
+   *features*: integer inputs, a string's length, its value as a decimal
+   number, its first characters, whether it equals one of the program's
+   own string literals, its index.  Fits, cheapest first: a constant, an
+   affine or quadratic form (exact integer coefficients), an affine form
+   in two features, a range test, a decision tree (CART splits chosen by
+   entropy, simple fits at the leaves: Breiman et al. 1984, Quinlan
+   1986), a table over one feature, a table over the whole input.  An
+   output is printed as one `printf` whose format is the skeleton with
+   `%ld` and `%s` slots (programming by example's substring and number
+   expressions: Gulwani, POPL 2011).  The group itself is chosen the same
+   way.
+4. **Two syntheses compete**: decision trees as deep as they come, and
+   tables preferred to deep trees.  Each is validated and the meter
+   picks the cheaper.
+5. **Validate.**  The new program is parsed and run by the same
+   interpreter on every input of the domain, and its traces must equal
+   the original's (translation validation: Pnueli, Siegel, Singerman,
+   TACAS 1998; Necula, PLDI 2000).  The inputs on which the original has
+   UB or an unchecked error are free.  The proof is "exhaustive over the
+   contract".
+6. **Price.**  The interpreter carries a cost meter built from the
+   target's numbers (`cf_target`: ALU, multiply, divide, load, branch
+   misses), with stdio modelled per call, per byte and per conversion.
+   Each program is priced as its mean cycles per run over the domain:
+   the original, the rewrite, and what `c optimize` makes of the
+   original.
+
+This is partial evaluation and supercompilation taken to the limit of a
+finite input domain (Futamura 1971; Jones, Gomard, Sestoft 1993; Turchin,
+TOPLAS 1986), with the program rebuilt from its input-output table as
+in synthesis from examples (Solar-Lezama et al., ASPLOS 2006).
+
+## Architecture rewrites
+
+Tabulating a whole program is not always the cheapest form, and it says
+nothing outside the contract.  Architecture rewrites keep the program
+and change how it is built: how its data is represented, where its
+memory lives, which of its functions compute and which look up.  Each
+is a source-to-source rewrite proposed from what the runs observed (the
+interpreter records each allocation site, each function's arguments and
+purity, and each call site's values per frame).  Each is then validated
+like the macro rewrite or proved for every input, and priced with the
+same meter.  They are applied greedily, one after another, while each
+pays (a search over rewrites, as superoptimizers search over code:
+Massalin, ASPLOS 1987; Schkufza, Sharma, Aiken, ASPLOS 2013; Sasnauskas
+et al., arXiv:1711.04422; Bunel et al., arXiv:1611.01787).  Choosing
+among representations by cost is data representation synthesis's
+question (Hawkins et al., PLDI 2011), asked here of finished C.
+
+| rewrite | what | proof |
+|---|---|---|
+| tabulate | a pure function of the file whose integer arguments stay in a small box becomes a table over that box, with the function itself as the fallback outside it (memo functions: Michie, Nature 1968) | every entry is the function's value, computed: exact for every input |
+| rebuild | a pure function whose parameters' whole types are small (`char`, `short`, `bool`) is rebuilt by the macro synthesis over all of them | exhaustive over its types: exact for every input |
+| re-encode | an enum's constants get the values that make the code producing them cheapest: a classifier mapping characters to token kinds gives each kind made by exactly one character that character's code, and is then rebuilt for the new codes (so `classify` becomes the identity on them). This is the state-assignment problem of logic synthesis (De Micheli, Brayton, Sangiovanni-Vincentelli, TCAD 1985; Villa, Sangiovanni-Vincentelli, NOVA, TCAD 1990) | validated over the contract; for every input when every use of the enum's values is nominal (equality, switch, store, pass, return), since a bijective renaming then commutes with the program |
+| stack | a malloc of one size, with one object alive per frame and none outliving the frame that made it, becomes a buffer in that frame, and its free becomes a no-op (escape analysis: Choi et al., OOPSLA 1999) | validated over the contract |
+| hoist | a pure call (`strlen`, `strcmp`, … or a pure function of the file) that returned the same value all through each run of its loop is computed once before the loop (the "a compiler cannot know `strlen` is constant here" case) | validated over the contract |
+
+The macro rewrite and the architecture rewrites of an entry are
+alternatives: `macro` applies the cheaper one.  `trace` lists every
+proposal with its price, or with why it failed validation.
+
+## Measured
+
+On tests/cfront/macro3.c (`steps`, the Collatz step count, for x in
+1..1000), compiled with clang -O2 on this host and called 2×10^7 times:
+1.367 s for the loop, 0.031 s for the macro rewrite's table.  The meter
+predicted 1505.5 → 7.0 cycles per call.  The rewritten macro1, macro2
+and macro5 were compiled and run against the originals: every input of
+macro2's contract, 2000 random words for macro5, and the edge cases of
+macro1 gave the same stdout, stderr and exit status.
+
+## Not done
+
+- Domains over 2^24 points; inputs that are not integers or strings
+  (floats, structs, files); pointer arguments of holes other than
+  strings.
+- Architecture rewrites without a domain (a library with no contract):
+  only the ones proved for every input could run there, and they are
+  not wired up yet.
+- The meter has no caches or branch predictor: a table is priced as one
+  load whatever its size, and a decision tree's branches at 5% of a
+  miss.
+- More architecture rewrites: data structures indexed by an enum
+  re-encoded with it, structure-of-arrays layouts (Radtke, Weinzierl,
+  arXiv:2502.16517), narrowing fields to the ranges seen, string
+  dispatch as a switch on length and characters.
+
+## References
+
+- Y. Futamura, "Partial evaluation of computation process: an approach
+  to a compiler-compiler", Systems, Computers, Controls 2(5), 1971.
+- N. D. Jones, C. K. Gomard, P. Sestoft, *Partial Evaluation and
+  Automatic Program Generation*, Prentice Hall, 1993.
+- V. F. Turchin, "The concept of a supercompiler", ACM TOPLAS 8(3),
+  292-325, 1986.
+- A. Solar-Lezama, L. Tancau, R. Bodik, S. Seshia, V. Saraswat,
+  "Combinatorial sketching for finite programs", ASPLOS 2006.
+- S. Gulwani, "Automating string processing in spreadsheets using
+  input-output examples", POPL 2011.
+- A. Pnueli, M. Siegel, E. Singerman, "Translation validation", TACAS
+  1998, LNCS 1384.
+- G. C. Necula, "Translation validation for an optimizing compiler",
+  PLDI 2000.
+- J. C. Reynolds, "Separation logic: a logic for shared mutable data
+  structures", LICS 2002.
+- J. M. Lucassen, D. K. Gifford, "Polymorphic effect systems", POPL
+  1988.
+- B. Meyer, "Applying 'design by contract'", IEEE Computer 25(10), 1992.
+- X. Wang, N. Zeldovich, M. F. Kaashoek, A. Solar-Lezama, "Towards
+  optimization-safe systems: analyzing the impact of undefined
+  behavior", SOSP 2013.
+- L. Breiman, J. H. Friedman, R. A. Olshen, C. J. Stone,
+  *Classification and Regression Trees*, Wadsworth, 1984.
+- J. R. Quinlan, "Induction of decision trees", Machine Learning 1(1),
+  81-106, 1986.
+- H. Massalin, "Superoptimizer: a look at the smallest program", ASPLOS
+  1987.
+- E. Schkufza, R. Sharma, A. Aiken, "Stochastic superoptimization",
+  ASPLOS 2013.
+- R. Sasnauskas, Y. Chen, P. Collingbourne, J. Ketema, G. Lup, J.
+  Taneja, J. Regehr, "Souper: a synthesizing superoptimizer",
+  arXiv:1711.04422, 2017. https://arxiv.org/abs/1711.04422
+- R. Bunel, A. Desmaison, M. P. Kumar, P. H. S. Torr, P. Kohli,
+  "Learning to superoptimize programs", ICLR 2017, arXiv:1611.01787.
+  https://arxiv.org/abs/1611.01787
+- M. Willsey, C. Nandi, Y. R. Wang, O. Flatt, Z. Tatlock, P.
+  Panchekha, "egg: fast and extensible equality saturation", POPL 2021,
+  arXiv:2004.03082 (the e-graph view of choosing among rewrites by
+  cost). https://arxiv.org/abs/2004.03082
+- P. Hawkins, A. Aiken, K. Fisher, M. Rinard, M. Sagiv, "Data
+  representation synthesis", PLDI 2011.
+- D. Michie, "'Memo' functions and machine learning", Nature 218,
+  19-22, 1968.
+- G. De Micheli, R. K. Brayton, A. Sangiovanni-Vincentelli, "Optimal
+  state assignment for finite state machines", IEEE TCAD 4(3), 1985.
+- T. Villa, A. Sangiovanni-Vincentelli, "NOVA: state assignment of
+  finite state machines for optimal two-level logic implementation",
+  IEEE TCAD 9(9), 905-924, 1990 (DAC 1989).
+- J.-D. Choi, M. Gupta, M. Serrano, V. C. Sreedhar, S. Midkiff, "Escape
+  analysis for Java", OOPSLA 1999.
+- P. Radtke, T. Weinzierl, compiler-guided AoS-to-SoA conversion,
+  arXiv:2502.16517 (and arXiv:2405.12507). https://arxiv.org/abs/2502.16517
+- ISO/IEC 9899:2011, *Programming languages — C*: 3.4.3 (undefined
+  behaviour), 5.1.2.2.3 (main's return), 7.4, 7.5, 7.21.6.1, 7.22,
+  7.24.

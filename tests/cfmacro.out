@@ -1,0 +1,840 @@
+> c optimize cfront/macro2.c nofile contract cfront/macro2.ucm macro
+c optimize: 3 functions, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v3
+  steps (line 8): not lowered: a loop that may run more than 66 times
+  main (line 18): not lowered: line 18: a parameter that is not an integer or a float (argv)
+  main: architecture rewrite (not applied: the macro rewrite is cheaper): tabulate steps: a table of 99 values over x in [1, 99] (exact for every input)
+    proof: each rewrite as stated, the whole program validated on all 110 inputs of the contract; cost 29186.9 -> 1242.4 cycles per run
+    changed lines (not applied):
+      static int ucas_orig_steps(unsigned x)
+      /* ucas: steps as a table over the box its arguments were seen in (every entry its value, computed) */
+      static const unsigned char ucas_memo_steps[99] = {
+      	0L, 1L, 7L, 2L, 5L, 8L, 16L, 3L, 19L, 6L, 14L, 9L,
+      	9L, 17L, 17L, 4L, 12L, 20L, 20L, 7L, 7L, 15L, 15L, 10L,
+      	23L, 10L, 111L, 18L, 18L, 18L, 106L, 5L, 26L, 13L, 13L, 21L,
+      	21L, 21L, 34L, 8L, 109L, 8L, 29L, 16L, 16L, 16L, 104L, 11L,
+      	24L, 24L, 24L, 11L, 11L, 112L, 112L, 19L, 32L, 19L, 32L, 19L,
+      	19L, 107L, 107L, 6L, 27L, 27L, 27L, 14L, 14L, 14L, 102L, 22L,
+      	115L, 22L, 14L, 22L, 22L, 35L, 35L, 9L, 22L, 110L, 110L, 9L,
+      	9L, 30L, 30L, 17L, 30L, 17L, 92L, 17L, 17L, 105L, 105L, 12L,
+      	118L, 25L, 25L
+      };
+      	if ((unsigned long)((long)x - (1L)) <= 98UL) {
+      		unsigned long ucas_i = 0 + 1UL * (unsigned long)((long)x - (1L));
+      		return ucas_memo_steps[ucas_i];
+      	return ucas_orig_steps(x);
+  main (line 18): macro rewrite: 3 behaviours over 110 inputs; the behaviour chosen by a decision tree
+    proof: exhaustive over the contract (all 110 inputs run through both programs: translation validation); cost 29186.9 -> 302.4 cycles per run
+    e.g. argc = 2, argv[1] = "0": log_event(1, "longest"); stdout "longest chain up to 1: 1 (0 steps)\n"; return 0
+optimised C:
+  /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
+  #include <stdio.h>
+  #include <stdlib.h>
+  
+  /* outside this file: an event log (its order matters) and a clamp */
+  void log_event(int code, const char *what);
+  int clampi(int x, int lo, int hi);
+  
+  static int steps(unsigned x)
+  {
+  	int n = 0;
+  	while (x != 1) {
+  		x = x & 1 ? 3 * x + 1 : x / 2;
+  		n++;
+  	}
+  	return n;
+  }
+  
+  #ifndef UCAS_MACRO_HELPERS
+  #define UCAS_MACRO_HELPERS
+  static long ucas_m_slen(const char *s) { long n = 0; while (s[n]) n++; return n; }
+  static long ucas_m_sdec(const char *s) { long v = 0; int g = *s == '-'; s += g; while (*s) v = v * 10 + (*s++ - '0'); return g ? -v : v; }
+  static long ucas_m_sidx(const char *s, long lmin, long r, int clo)
+  {
+  	long n = ucas_m_slen(s), b = 0, p = 1, ix = 0, k;
+  	for (k = 0; k < n; k++) { if (k >= lmin) b += p; p *= r; }
+  	for (k = n - 1; k >= 0; k--) ix = ix * r + ((unsigned char)s[k] - clo);
+  	return b + ix;
+  }
+  static long ucas_m_streq(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
+  static long ucas_m_sch(const char *s, int k) { int j; for (j = 0; j < k; j++) if (!s[j]) return -1; return s[k] ? (unsigned char)s[k] : -1; }
+  #endif
+  int main(int argc, char **argv)
+  {
+  	/* ucas macro rewrite: 110 inputs, 3 behaviours; see the report */
+  	long ucas_f1 = (argc > 1 ? ucas_m_slen(argv[1]) : 1L);
+  	long ucas_f2 = (argc > 1 ? ucas_m_sdec(argv[1]) : 0L);
+  	long ucas_f4 = (argc > 1 ? ucas_m_sch(argv[1], 0) : 48L);
+  	switch ((int)(ucas_f4 < 49L ? (2L * ucas_f1 + -2L) : 1L)) {
+  	case 0: {
+  	(void)log_event((int)1L, "longest");
+  	fputs("longest chain up to 1: 1 (0 steps)\n", stdout);
+  	return (int)0L;
+  	}
+  	case 1: {
+  	(void)log_event((int)(ucas_f2 < 54L ? (ucas_f2 < 27L ? (ucas_f2 < 18L ? (ucas_f2 < 9L ? (ucas_f2 < 2L ? 1L : ucas_f2 < 3L ? 2L : ucas_f2 < 6L ? 3L : ucas_f2 < 7L ? 6L : 7L) : 9L) : (ucas_f2 < 25L ? 18L : 25L)) : 27L) : (ucas_f2 < 73L ? 54L : ucas_f2 < 97L ? 73L : 97L)), "longest");
+  	printf("longest chain up to %s: %ld (%ld steps)\n", argv[1], (ucas_f2 < 54L ? (ucas_f2 < 27L ? (ucas_f2 < 18L ? (ucas_f2 < 9L ? (ucas_f2 < 2L ? 1L : ucas_f2 < 3L ? 2L : ucas_f2 < 6L ? 3L : ucas_f2 < 7L ? 6L : 7L) : 9L) : (ucas_f2 < 25L ? 18L : 25L)) : 27L) : (ucas_f2 < 73L ? 54L : ucas_f2 < 97L ? 73L : 97L)), (ucas_f2 < 54L ? (ucas_f2 < 27L ? (ucas_f2 < 18L ? (ucas_f2 < 9L ? (ucas_f2 < 2L ? 0L : ucas_f2 < 3L ? 1L : ucas_f2 < 6L ? 7L : ucas_f2 < 7L ? 8L : 16L) : 19L) : (ucas_f2 < 25L ? 20L : 23L)) : 111L) : (ucas_f2 < 73L ? 112L : ucas_f2 < 97L ? 115L : 118L)));
+  	return (int)0L;
+  	}
+  	default: {
+  	(void)log_event((int)(ucas_f2 < 6L ? (ucas_f2 < 2L ? 1L : ucas_f2 < 3L ? 2L : 3L) : (ucas_f2 < 7L ? 6L : ucas_f2 < 9L ? 7L : 9L)), "longest");
+  	printf("longest chain up to %ld: %ld (%ld steps)\n", (ucas_f2 < 5L ? (ucas_f2 < 2L ? 1L : ucas_f2 < 3L ? 2L : ucas_f2 < 4L ? 3L : 4L) : (ucas_f2 + 0L)), (ucas_f2 < 6L ? (ucas_f2 < 2L ? 1L : ucas_f2 < 3L ? 2L : 3L) : (ucas_f2 < 7L ? 6L : ucas_f2 < 9L ? 7L : 9L)), (ucas_f2 < 6L ? (ucas_f2 < 2L ? 0L : ucas_f2 < 3L ? 1L : 7L) : (ucas_f2 < 7L ? 8L : ucas_f2 < 9L ? 16L : 19L)));
+  	return (int)0L;
+  	}
+  	}
+  }
+  
+> c optimize cfront/macro3.c nofile contract cfront/macro3.ucm
+c optimize: 1 function, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v3
+  steps (line 2): not lowered: a loop that may run more than 66 times
+  steps (line 2): macro rewrite (a hint: not applied, the option macro applies it): 1 behaviour over 1000 inputs, 1 table
+    proof: exhaustive over the contract (all 1000 inputs run through both programs: translation validation); cost 1505.5 -> 7.0 cycles per run
+    e.g. x = 1: return 0
+    code (not applied):
+      static const unsigned char ucas0_t0[1000] = {
+      	0, 1, 7, 2, 5, 8, 16, 3, 19, 6, 14, 9, 9, 17, 17, 4,
+      	12, 20, 20, 7, 7, 15, 15, 10, 23, 10, 111, 18, 18, 18, 106, 5,
+      	26, 13, 13, 21, 21, 21, 34, 8, 109, 8, 29, 16, 16, 16, 104, 11,
+      	24, 24, 24, 11, 11, 112, 112, 19, 32, 19, 32, 19, 19, 107, 107, 6,
+      	27, 27, 27, 14, 14, 14, 102, 22, 115, 22, 14, 22, 22, 35, 35, 9,
+      	22, 110, 110, 9, 9, 30, 30, 17, 30, 17, 92, 17, 17, 105, 105, 12,
+      	118, 25, 25, 25, 25, 25, 87, 12, 38, 12, 100, 113, 113, 113, 69, 20,
+      	12, 33, 33, 20, 20, 33, 33, 20, 95, 20, 46, 108, 108, 108, 46, 7,
+      	121, 28, 28, 28, 28, 28, 41, 15, 90, 15, 41, 15, 15, 103, 103, 23,
+      	116, 116, 116, 23, 23, 15, 15, 23, 36, 23, 85, 36, 36, 36, 54, 10,
+      	98, 23, 23, 111, 111, 111, 67, 10, 49, 10, 124, 31, 31, 31, 80, 18,
+      	31, 31, 31, 18, 18, 93, 93, 18, 44, 18, 44, 106, 106, 106, 44, 13,
+      	119, 119, 119, 26, 26, 26, 119, 26, 18, 26, 39, 26, 26, 88, 88, 13,
+      	39, 39, 39, 13, 13, 101, 101, 114, 26, 114, 52, 114, 114, 70, 70, 21,
+      	52, 13, 13, 34, 34, 34, 127, 21, 83, 21, 127, 34, 34, 34, 52, 21,
+      	21, 96, 96, 21, 21, 47, 47, 109, 47, 109, 65, 109, 109, 47, 47, 8,
+      	122, 122, 122, 29, 29, 29, 78, 29, 122, 29, 21, 29, 29, 42, 42, 16,
+      	29, 91, 91, 16, 16, 42, 42, 16, 42, 16, 60, 104, 104, 104, 42, 24,
+      	29, 117, 117, 117, 117, 117, 55, 24, 73, 24, 117, 16, 16, 16, 42, 24,
+      	37, 37, 37, 24, 24, 86, 86, 37, 130, 37, 37, 37, 37, 55, 55, 11,
+      	24, 99, 99, 24, 24, 24, 143, 112, 50, 112, 24, 112, 112, 68, 68, 11,
+      	112, 50, 50, 11, 11, 125, 125, 32, 125, 32, 125, 32, 32, 81, 81, 19,
+      	125, 32, 32, 32, 32, 32, 50, 19, 45, 19, 45, 94, 94, 94, 45, 19,
+      	19, 45, 45, 19, 19, 45, 45, 107, 63, 107, 58, 107, 107, 45, 45, 14,
+      	32, 120, 120, 120, 120, 120, 120, 27, 58, 27, 76, 27, 27, 120, 120, 27,
+      	19, 19, 19, 27, 27, 40, 40, 27, 40, 27, 133, 89, 89, 89, 133, 14,
+      	133, 40, 40, 40, 40, 40, 32, 14, 58, 14, 53, 102, 102, 102, 40, 115,
+      	27, 27, 27, 115, 115, 53, 53, 115, 27, 115, 53, 71, 71, 71, 97, 22,
+      	115, 53, 53, 14, 14, 14, 40, 35, 128, 35, 128, 35, 35, 128, 128, 22,
+      	35, 84, 84, 22, 22, 128, 128, 35, 35, 35, 27, 35, 35, 53, 53, 22,
+      	48, 22, 22, 97, 97, 97, 141, 22, 48, 22, 141, 48, 48, 48, 97, 110,
+      	22, 48, 48, 110, 110, 66, 66, 110, 61, 110, 35, 48, 48, 48, 61, 9,
+      	35, 123, 123, 123, 123, 123, 61, 30, 123, 30, 123, 30, 30, 79, 79, 30,
+      	30, 123, 123, 30, 30, 22, 22, 30, 22, 30, 48, 43, 43, 43, 136, 17,
+      	43, 30, 30, 92, 92, 92, 43, 17, 136, 17, 30, 43, 43, 43, 87, 17,
+      	43, 43, 43, 17, 17, 61, 61, 105, 56, 105, 30, 105, 105, 43, 43, 25,
+      	30, 30, 30, 118, 118, 118, 30, 118, 56, 118, 118, 118, 118, 56, 56, 25,
+      	74, 74, 74, 25, 25, 118, 118, 17, 56, 17, 69, 17, 17, 43, 43, 25,
+      	131, 38, 38, 38, 38, 38, 69, 25, 131, 25, 131, 87, 87, 87, 131, 38,
+      	25, 131, 131, 38, 38, 38, 38, 38, 30, 38, 30, 56, 56, 56, 131, 12,
+      	51, 25, 25, 100, 100, 100, 38, 25, 144, 25, 100, 25, 25, 144, 144, 113,
+      	51, 51, 51, 113, 113, 25, 25, 113, 51, 113, 144, 69, 69, 69, 95, 12,
+      	64, 113, 113, 51, 51, 51, 64, 12, 64, 12, 38, 126, 126, 126, 38, 33,
+      	126, 126, 126, 33, 33, 126, 126, 33, 126, 33, 64, 82, 82, 82, 170, 20,
+      	33, 126, 126, 33, 33, 33, 64, 33, 25, 33, 25, 33, 33, 51, 51, 20,
+      	46, 46, 46, 20, 20, 46, 46, 95, 33, 95, 139, 95, 95, 46, 46, 20,
+      	139, 20, 20, 46, 46, 46, 95, 20, 90, 20, 46, 46, 46, 46, 139, 108,
+      	20, 64, 64, 108, 108, 59, 59, 108, 33, 108, 152, 46, 46, 46, 59, 15,
+      	33, 33, 33, 121, 121, 121, 152, 121, 33, 121, 59, 121, 121, 121, 121, 28,
+      	121, 59, 59, 28, 28, 77, 77, 28, 77, 28, 103, 121, 121, 121, 72, 28,
+      	59, 20, 20, 20, 20, 20, 72, 28, 46, 28, 134, 41, 41, 41, 134, 28,
+      	41, 41, 41, 28, 28, 134, 134, 90, 134, 90, 41, 90, 90, 134, 134, 15,
+      	28, 134, 134, 41, 41, 41, 85, 41, 41, 41, 41, 41, 41, 33, 33, 15,
+      	59, 59, 59, 15, 15, 54, 54, 103, 28, 103, 147, 103, 103, 41, 41, 116,
+      	147, 28, 28, 28, 28, 28, 178, 116, 147, 116, 28, 54, 54, 54, 147, 116,
+      	116, 28, 28, 116, 116, 54, 54, 72, 147, 72, 46, 72, 72, 98, 98, 23,
+      	67, 116, 116, 54, 54, 54, 116, 15, 67, 15, 54, 15, 15, 41, 41, 36,
+      	129, 129, 129, 36, 36, 129, 129, 36, 129, 36, 67, 129, 129, 129, 116, 23,
+      	129, 36, 36, 85, 85, 85, 129, 23, 173, 23, 85, 129, 129, 129, 36, 36,
+      ...
+optimised C:
+  /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
+  /* a library function: the contract bounds its input */
+  int steps(unsigned x)
+  {
+  	int n = 0;
+  	while (x != 1) {
+  		x = x & 1 ? 3 * x + 1 : x / 2;
+  		n++;
+  	}
+  	return n;
+  }
+> c optimize cfront/macro1.c nofile contract cfront/macro1.ucm macro
+c optimize: 3 functions, 2 rewrites proved (0 exhaustive, 2 by SAT) for x86-64-v3
+  estimated cost of the rewritten values on x86-64-v3: 38.0 -> 33.0 cycles
+  apply (line 18): a ?: that always takes its first arm
+    proof: sat (proved by SAT: 20837 AIG nodes, 267 conflicts); cost 19.0 -> 16.5
+    over: c in [0, 4294967295] (from the call sites), a in [-2147483648, 2147483647] (from the call sites), b in [3, 3] (from the call sites)
+  main (line 42): store 0: a ?: that always takes its first arm
+    proof: sat (proved by SAT: 1370 AIG nodes, 225 conflicts; per stored value, over the loads); cost 19.0 -> 16.5 per element (loads and stores kept, in order)
+    before: v[k] = apply(c, k, 3);
+  lookup (line 9): not lowered: line 9: a parameter that is not an integer or a float (s)
+  main (line 28): not lowered: line 28: a parameter that is not an integer or a float (argv)
+  main (line 42): not vectorised: an operation without a vector form here (undefined)
+  main (line 44): proposed, not applied: 256-bit vectors, 8 lanes of 32 bits (avx avx2), reductions reassociated (exact mod 2^n); 8 lanes proved (8 equal DAGs, 0 exhaustive, 0 SAT); proof: lanes (each lane of each store proved equal to the scalar body); clang -O2 vectorises such loops itself: 'bench' measures against it, 'vectorize' applies
+    code (not applied):
+      {
+      	k = 0;
+      #if defined(__AVX__) && defined(__AVX2__)
+      	{
+      	__m256i cf_acc0_0 = _mm256_set1_epi32((int32_t)0);
+      	__m256i cf_acc0_1 = _mm256_set1_epi32((int32_t)0);
+      	__m256i cf_acc0_2 = _mm256_set1_epi32((int32_t)0);
+      	__m256i cf_acc0_3 = _mm256_set1_epi32((int32_t)0);
+      	for (; k < (4) && (unsigned)((unsigned)(4) - (unsigned)k) >= 32; k += 32) {
+      	    {
+      		const int32_t cf_i = k + 0;
+      		__m256i cf_v0 = _mm256_loadu_si256((const void *)((v) + cf_i));
+      		cf_acc0_0 = _mm256_add_epi32(cf_acc0_0, cf_v0);
+      	    }
+      	    {
+      		const int32_t cf_i = k + 8;
+      		__m256i cf_v0 = _mm256_loadu_si256((const void *)((v) + cf_i));
+      		cf_acc0_1 = _mm256_add_epi32(cf_acc0_1, cf_v0);
+      	    }
+      	    {
+      		const int32_t cf_i = k + 16;
+      		__m256i cf_v0 = _mm256_loadu_si256((const void *)((v) + cf_i));
+      		cf_acc0_2 = _mm256_add_epi32(cf_acc0_2, cf_v0);
+      	    }
+      	    {
+      		const int32_t cf_i = k + 24;
+      		__m256i cf_v0 = _mm256_loadu_si256((const void *)((v) + cf_i));
+      		cf_acc0_3 = _mm256_add_epi32(cf_acc0_3, cf_v0);
+      	    }
+      	}
+      	for (; k < (4) && (unsigned)((unsigned)(4) - (unsigned)k) >= 8; k += 8) {
+      	    {
+      		const int32_t cf_i = k + 0;
+      		__m256i cf_v0 = _mm256_loadu_si256((const void *)((v) + cf_i));
+      		cf_acc0_0 = _mm256_add_epi32(cf_acc0_0, cf_v0);
+      	    }
+      	}
+      	cf_acc0_0 = _mm256_add_epi32(cf_acc0_0, cf_acc0_1);
+      	cf_acc0_0 = _mm256_add_epi32(cf_acc0_0, cf_acc0_2);
+      	cf_acc0_0 = _mm256_add_epi32(cf_acc0_0, cf_acc0_3);
+      	{
+      		int32_t cf_part[8];
+      		_mm256_storeu_si256((void *)cf_part, cf_acc0_0);
+      		for (int cf_j = 0; cf_j < 8; cf_j++)
+      			sum = (int32_t)((uint32_t)sum + (uint32_t)cf_part[cf_j]);
+      	}
+      	}
+      #endif
+      	for (; k < (4); k += 1) {
+      		const int32_t cf_ld0 = (v)[(long)((int64_t)((k)))];
+      		const int32_t cf_rn0 = (int)((int32_t)((uint32_t)((sum)) + (uint32_t)((cf_ld0))));
+      		sum = cf_rn0;
+      	}
+      }
+  main: architecture rewrite: stack: the malloc of 16 bytes at line 30 becomes a buffer of main (its objects never outlive it) (validated over the contract)
+    proof: each rewrite as stated, the whole program validated on all 2198 inputs of the contract; cost 172.3 -> 149.3 cycles per run (c optimize alone: 172.3)
+  main (line 28): macro rewrite (not applied: not cheaper): 4 behaviours over 2198 inputs; the behaviour chosen by a decision tree
+    proof: exhaustive over the contract (all 2198 inputs run through both programs: translation validation); cost 172.3 -> 226.5 cycles per run (c optimize alone: 172.3)
+    e.g. argc = 1, argv[1] = "aaa": stderr "usage: calc add|sub|mul\n"; return 2
+    code (not applied):
+      #ifndef UCAS_MACRO_HELPERS
+      #define UCAS_MACRO_HELPERS
+      static long ucas_m_slen(const char *s) { long n = 0; while (s[n]) n++; return n; }
+      static long ucas_m_sdec(const char *s) { long v = 0; int g = *s == '-'; s += g; while (*s) v = v * 10 + (*s++ - '0'); return g ? -v : v; }
+      static long ucas_m_sidx(const char *s, long lmin, long r, int clo)
+      {
+      	long n = ucas_m_slen(s), b = 0, p = 1, ix = 0, k;
+      	for (k = 0; k < n; k++) { if (k >= lmin) b += p; p *= r; }
+      	for (k = n - 1; k >= 0; k--) ix = ix * r + ((unsigned char)s[k] - clo);
+      	return b + ix;
+      }
+      static long ucas_m_streq(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
+      static long ucas_m_sch(const char *s, int k) { int j; for (j = 0; j < k; j++) if (!s[j]) return -1; return s[k] ? (unsigned char)s[k] : -1; }
+      #endif
+      int main(int argc, char **argv)
+      {
+      	/* ucas macro rewrite: 2198 inputs, 4 behaviours; see the report */
+      	long ucas_f0 = (long)argc;
+      	long ucas_f3 = (argc > 1 ? ucas_m_sidx(argv[1], 3, 13, 97) : 0L);
+      	switch ((int)(ucas_f0 < 2L ? 0L : (ucas_f3 < 168L ? 1L : ucas_f3 < 169L ? 2L : ucas_f3 < 546L ? 1L : ucas_f3 < 547L ? 3L : 1L))) {
+      	case 0: {
+      	fputs("usage: calc add|sub|mul\n", stderr);
+      	return (int)2L;
+      	}
+      	case 1: {
+      	fprintf(stderr, "unknown command %s\n", argv[1]);
+      	return (int)1L;
+      	}
+      	case 2: {
+      	fputs("unknown command mma\n", stderr);
+      	return (int)1L;
+      	}
+      	default: {
+      	fputs("add: 3 4 5 6 (sum 18)\n", stdout);
+      	return (int)0L;
+      	}
+      	}
+      }
+optimised C:
+  /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
+  #include <stdint.h>
+  #include <stdio.h>
+  #include <stdlib.h>
+  #include <string.h>
+  
+  /* a command named on the command line, looked up by name */
+  enum cmd { CMD_ADD, CMD_SUB, CMD_MUL, CMD_NONE };
+  static const char *const names[] = {"add", "sub", "mul"};
+  
+  static enum cmd lookup(const char *s)
+  {
+  	int k;
+  	for (k = 0; k < 3; k++)
+  		if (strcmp(s, names[k]) == 0)
+  			return (enum cmd)k;
+  	return CMD_NONE;
+  }
+  
+  static int apply(enum cmd c, int a, int b)
+  {
+  	return (int)((((((((uint32_t)((c)) != (uint32_t)(((uint32_t)0u)))) && (((uint32_t)((c)) != (uint32_t)(((uint32_t)1u)))))) && (((uint32_t)((c)) != (uint32_t)(((uint32_t)2u)))))) ? (int32_t)(((int32_t)0)) : (int32_t)(((((uint32_t)((c)) == (uint32_t)(((uint32_t)2u)))) ? (int32_t)(((int32_t)((uint32_t)((a)) * (uint32_t)((b))))) : (int32_t)(((((uint32_t)((c)) == (uint32_t)(((uint32_t)1u)))) ? (int32_t)(((int32_t)((uint32_t)((a)) - (uint32_t)((b))))) : (int32_t)(((int32_t)((uint32_t)((a)) + (uint32_t)((b))))))))));
+  }
+  
+  int main(int argc, char **argv)
+  {
+  	union { long double ucas_a; void *ucas_p; unsigned char ucas_b[16]; } ucas_hs0;
+  	int *v = ((void *)ucas_hs0.ucas_b);	/* never checked: assumed to succeed */
+  	int k, sum = 0;
+  	enum cmd c;
+  	if (argc < 2) {
+  		fprintf(stderr, "usage: %s add|sub|mul\n", "calc");
+  		return 2;
+  	}
+  	c = lookup(argv[1]);
+  	if (c == CMD_NONE) {
+  		fprintf(stderr, "unknown command %s\n", argv[1]);
+  		return 1;
+  	}
+  	for (k = 0; k < 4; k++)
+  		{
+  		v[k] = (int)((((((((uint32_t)((c)) != (uint32_t)(((uint32_t)0u)))) && (((uint32_t)((c)) != (uint32_t)(((uint32_t)1u)))))) && (((uint32_t)((c)) != (uint32_t)(((uint32_t)2u)))))) ? (int32_t)(((int32_t)0)) : (int32_t)(((((uint32_t)((c)) == (uint32_t)(((uint32_t)2u)))) ? (int32_t)(((int32_t)((uint32_t)(((int32_t)3)) * (uint32_t)((k))))) : (int32_t)(((((uint32_t)((c)) == (uint32_t)(((uint32_t)1u)))) ? (int32_t)(((int32_t)((uint32_t)((k)) - (uint32_t)(((int32_t)3))))) : (int32_t)(((int32_t)((uint32_t)((k)) + (uint32_t)(((int32_t)3))))))))));
+  	}
+  	for (k = 0; k < 4; k++)
+  		sum += v[k];
+  	printf("%s: %d %d %d %d (sum %d)\n", argv[1], v[0], v[1], v[2], v[3], sum);
+  	(void)0;
+  	return 0;
+  }
+> c optimize cfront/macro4.c nofile contract cfront/macro4.ucm trace
+  trace: classify round 0: 56 candidates, cost 39.0
+  trace:   a ?: that always takes its first arm (cost 0.0): differs on a sample
+  trace:   the value is a constant (cost 0.0): differs on a sample
+  trace:   the value is c (cost 0.2): differs on a sample
+  trace:   c != 0 (cost 1.2): differs on a sample
+  trace:   popcount(c) (cost 1.5): differs on a sample
+  trace:   clz(c) (cost 1.5): differs on a sample
+  trace:   ctz(c) (cost 1.5): differs on a sample
+  trace:   abs(c) (cost 2.2): differs on a sample
+  trace:   bit length of c (width - clz) (cost 2.5): differs on a sample
+  trace:   floor(log2(c)) (width - 1 - clz) (cost 2.5): differs on a sample
+  trace:   parity of c (cost 2.5): differs on a sample
+  trace:   c & -c (lowest set bit) (cost 2.5): differs on a sample
+  trace:   c & (c - 1) (clear the lowest set bit) (cost 2.5): differs on a sample
+  trace:   popcount(c), 7 at 0 (cost 4.0): differs on a sample
+  trace:   clz(c), 7 at 0 (cost 4.0): differs on a sample
+  trace:   ctz(c), 7 at 0 (cost 4.0): differs on a sample
+  trace:   bit length of c (width - clz), 7 at 0 (cost 5.0): differs on a sample
+  trace:   floor(log2(c)) (width - 1 - clz), 7 at 0 (cost 5.0): differs on a sample
+  trace:   parity of c, 7 at 0 (cost 5.0): differs on a sample
+  trace: classify round 1: 1 candidates, cost 5.2
+  trace:   find: 4 forms
+  trace: prec round 0: 42 candidates, cost 22.0
+  trace:   the value is a constant (cost 0.0): differs on a sample
+  trace:   a ?: that always takes its first arm (cost 0.0): differs on a sample
+  trace:   the value is t (cost 0.2): differs on a sample
+  trace:   popcount(t) (cost 1.2): differs on a sample
+  trace:   clz(t) (cost 1.2): differs on a sample
+  trace:   ctz(t) (cost 1.2): differs on a sample
+  trace:   t != 0 (cost 1.2): differs on a sample
+  trace:   bit length of t (width - clz) (cost 2.2): differs on a sample
+  trace:   floor(log2(t)) (width - 1 - clz) (cost 2.2): differs on a sample
+  trace:   parity of t (cost 2.2): differs on a sample
+  trace:   t & -t (lowest set bit) (cost 2.2): differs on a sample
+  trace:   t & (t - 1) (clear the lowest set bit) (cost 2.2): differs on a sample
+  trace:   popcount(t), 1 at 0 (cost 3.8): differs on a sample
+  trace:   clz(t), 1 at 0 (cost 3.8): differs on a sample
+  trace:   ctz(t), 1 at 0 (cost 3.8): differs on a sample
+  trace:   bit length of t (width - clz), 1 at 0 (cost 4.8): differs on a sample
+  trace:   floor(log2(t)) (width - 1 - clz), 1 at 0 (cost 4.8): differs on a sample
+  trace:   parity of t, 1 at 0 (cost 4.8): differs on a sample
+  trace: prec round 1: 3 candidates, cost 6.8
+  trace:   a ?: that always takes its second arm (cost 0.0): differs on a sample
+  trace:   a ?: that always takes its first arm (cost 4.2): differs on a sample
+  trace:   find: 8 forms
+  trace: main round 0: 63 candidates, cost 23.2
+  trace:   the value is a constant (cost 0.0): differs on a sample
+  trace:   the value is maxp (cost 0.0): differs on a sample
+  trace:   the value is t (cost 0.2): differs on a sample
+  trace:   popcount(t) (cost 1.2): differs on a sample
+  trace:   clz(t) (cost 1.2): differs on a sample
+  trace:   ctz(t) (cost 1.2): differs on a sample
+  trace:   t != 0 (cost 1.2): differs on a sample
+  trace:   maxp != 0 (cost 1.2): differs on a sample
+  trace:   a ?: that always takes its first arm (cost 1.2): differs: t=1, maxp=0: 1 vs 0
+  trace:   popcount(maxp) (cost 1.5): differs on a sample
+  trace:   clz(maxp) (cost 1.5): differs on a sample
+  trace:   ctz(maxp) (cost 1.5): differs on a sample
+  trace:   abs(maxp) (cost 2.0): differs on a sample
+  trace:   find: affine fit (cost 2.0): differs: t=1, maxp=0: 1 vs 0
+  trace:   find: mask (cost 2.0): differs: t=1, maxp=0: 1 vs 0
+  trace:   bit length of t (width - clz) (cost 2.2): differs on a sample
+  trace:   floor(log2(t)) (width - 1 - clz) (cost 2.2): differs on a sample
+  trace:   parity of t (cost 2.2): differs on a sample
+  trace:   t & -t (lowest set bit) (cost 2.2): differs on a sample
+  trace:   t & (t - 1) (clear the lowest set bit) (cost 2.2): differs on a sample
+  trace:   bit length of maxp (width - clz) (cost 2.5): differs on a sample
+  trace:   floor(log2(maxp)) (width - 1 - clz) (cost 2.5): differs on a sample
+  trace:   parity of maxp (cost 2.5): differs on a sample
+  trace:   maxp & -maxp (lowest set bit) (cost 2.5): differs on a sample
+  trace:   maxp & (maxp - 1) (clear the lowest set bit) (cost 2.5): differs on a sample
+  trace:   find: blsi (cost 3.0): differs: t=1, maxp=0: 1 vs 0
+  trace:   popcount(t), 1 at 0 (cost 3.8): differs on a sample
+  trace:   clz(t), 1 at 0 (cost 3.8): differs on a sample
+  trace:   ctz(t), 1 at 0 (cost 3.8): differs on a sample
+  trace:   popcount(maxp), 1 at 0 (cost 4.0): differs on a sample
+  trace:   clz(maxp), 1 at 0 (cost 4.0): differs on a sample
+  trace:   ctz(maxp), 1 at 0 (cost 4.0): differs on a sample
+  trace:   bit length of t (width - clz), 1 at 0 (cost 4.8): differs on a sample
+  trace:   floor(log2(t)) (width - 1 - clz), 1 at 0 (cost 4.8): differs on a sample
+  trace:   parity of t, 1 at 0 (cost 4.8): differs on a sample
+  trace:   bit length of maxp (width - clz), 1 at 0 (cost 5.0): differs on a sample
+  trace:   floor(log2(maxp)) (width - 1 - clz), 1 at 0 (cost 5.0): differs on a sample
+  trace:   parity of maxp, 1 at 0 (cost 5.0): differs on a sample
+  trace:   a ?: that always takes its first arm (cost 17.2): differs on a sample
+  trace:   a ?: that always takes its second arm (cost 19.8): differs on a sample
+  trace:   a ?: that always takes its second arm (cost 19.8): differs on a sample
+  trace:   a logical test that never bites (cost 20.0): differs: t=1, maxp=0: 1 vs 0
+  trace:   a logical test that never bites (cost 20.0): differs: t=0, maxp=0: 1 vs 0
+  trace:   a logical test that never bites (cost 20.0): differs: t=3, maxp=0: 1 vs 0
+  trace:   a logical test that never bites (cost 20.0): differs: t=2, maxp=0: 1 vs 0
+  trace: main round 1: 19 candidates, cost 20.8
+  trace:   a ?: that always takes its first arm (cost 1.2): differs: t=1, maxp=0: 1 vs 0
+  trace:   a ?: that always takes its first arm (cost 17.2): differs on a sample
+  trace:   a ?: that always takes its second arm (cost 17.2): differs: t=2, maxp=1: 1 vs 0
+  trace:   a ?: that always takes its second arm (cost 17.2): differs on a sample
+  trace:   a logical test that never bites (cost 17.5): differs: t=1, maxp=0: 1 vs 0
+  trace:   a logical test that never bites (cost 17.5): differs: t=0, maxp=0: 1 vs 0
+  trace:   a logical test that never bites (cost 17.5): differs: t=3, maxp=0: 1 vs 0
+  trace:   a logical test that never bites (cost 17.5): differs: t=2, maxp=0: 1 vs 0
+  trace: main round 2: 17 candidates, cost 18.8
+  trace:   a ?: that always takes its first arm (cost 1.2): differs: t=1, maxp=0: 1 vs 0
+  trace:   a ?: that always takes its second arm (cost 9.5): differs on a sample
+  trace:   a logical test that never bites (cost 11.0): differs: t=2, maxp=0: 1 vs 0
+  trace:   a logical test that never bites (cost 15.5): differs: t=1, maxp=0: 1 vs 0
+  trace:   a logical test that never bites (cost 15.5): differs: t=0, maxp=0: 1 vs 0
+  trace:   a logical test that never bites (cost 15.5): differs: t=3, maxp=0: 1 vs 0
+  trace:   a logical test that never bites (cost 15.5): differs: t=2, maxp=0: 1 vs 0
+  trace:   a ?: that always takes its first arm (cost 17.2): differs on a sample
+  trace:   a ?: that always takes its second arm (cost 17.2): differs: t=2, maxp=1: 1 vs 0
+  trace:   a logical test that never bites (cost 17.8): differs: t=1, maxp=0: 1 vs 0
+c optimize: 3 functions, 3 rewrites proved (1 exhaustive, 2 by SAT) for x86-64-v3
+  estimated cost of the rewritten values on x86-64-v3: 84.2 -> 30.8 cycles
+  classify (line 6): a table of 256 values indexed by c
+    proof: exhaustive (exhaustive: 256 inputs); cost 39.0 -> 5.2
+    over: c in [-128, 127] (from the call sites)
+  prec (line 22): switch on t: a range check and a table of 4
+    proof: sat (proved by SAT: 277 AIG nodes, 19 conflicts); cost 22.0 -> 6.8
+    over: t in [0, 4294967295] (from the call sites)
+  main (line 45): a ?: that always takes its first arm; a logical test that never bites
+    proof: sat (proved by SAT: 283 AIG nodes, 13 conflicts); cost 23.2 -> 18.8
+    before: prec(t) > maxp
+    after:  (int)((int32_t)(((int32_t)(((((((int32_t)(((int32_t)(((((int32_t)(((int32_t)(((uint32_t)((t)) == (uint32_t)(((uint32_t)0u)))))) != (int32_t)(((int32_t)0)))) || (((int32_t)(((int32_t)(((uint32_t)((t)) == (uint32_t)(((uint32_t)1u)))))) != (int32_t)(((int32_t)0)))))))) == (int32_t)(((int32_t)0)))) && (((int32_t)(((int32_t)(((((int32_t)(((int32_t)(((uint32_t)((t)) == (uint32_t)(((uint32_t)2u)))))) != (int32_t)(((int32_t)0)))) || (((int32_t)(((int32_t)(((uint32_t)((t)) == (uint32_t)(((uint32_t)3u)))))) != (int32_t)(((int32_t)0)))))))) == (int32_t)(((int32_t)0)))))) ? (int32_t)(((int32_t)0)) : (int32_t)(((((int32_t)(((int32_t)(((((int32_t)(((int32_t)(((uint32_t)((t)) == (uint32_t)(((uint32_t)0u)))))) != (int32_t)(((int32_t)0)))) || (((int32_t)(((int32_t)(((uint32_t)((t)) == (uint32_t)(((uint32_t)1u)))))) != (int32_t)(((int32_t)0)))))))) == (int32_t)(((int32_t)0)))) ? (int32_t)(((int32_t)2)) : (int32_t)(((int32_t)1)))))) > (int32_t)((maxp)))))
+  main (line 31): not lowered: line 31: a parameter that is not an integer or a float (argv)
+trace: architecture: tabulate classify: a table of 18 values over c in [40, 57]: 290.8 -> 310.5 cycles per run
+trace: architecture: tabulate prec: a table of 4 values over t in [0, 3]: 290.8 -> 297.0 cycles per run
+trace: architecture: re-encode the enum of T_PLUS: 6 constants take the code classify makes them from, and classify rebuilt for the new codes: 290.8 -> 302.6 cycles per run
+trace: architecture: rebuild classify from its values over its parameters' whole types: 290.8 -> 306.0 cycles per run
+trace: architecture rewrites of main: no architecture rewrite pays
+trace: macro rewrite of main: 290.8 -> 523.9 cycles per run, c optimize alone 295.2: not shown
+optimised C:
+  /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
+  #include <stdint.h>
+  #include <stdio.h>
+  
+  /* a tokenizer whose token kinds are numbered 0, 1, 2 ... */
+  enum tok { T_PLUS, T_MINUS, T_STAR, T_SLASH, T_LP, T_RP, T_NUM, T_OTHER };
+  
+  #if defined(__POPCNT__) || defined(__LZCNT__) || defined(__BMI__)
+  #include <immintrin.h>
+  #endif
+  static const uint32_t cf_tab0[256] = {
+  	7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 
+  	7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 
+  	7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 
+  	7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 
+  	7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 
+  	7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 
+  	7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 
+  	7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 
+  	7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 
+  	7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 
+  	7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 
+  	7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 
+  	7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 
+  	7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 
+  	4u, 5u, 2u, 0u, 7u, 1u, 7u, 3u, 6u, 6u, 6u, 6u, 
+  	6u, 6u, 6u, 6u, 6u, 6u, 7u, 7u, 7u, 7u, 7u, 7u, 
+  	7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 
+  	7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 
+  	7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 
+  	7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 
+  	7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 
+  	7u, 7u, 7u, 7u, 
+  };
+  static const int32_t cf_tab1[4] = {
+  	1, 1, 2, 2, 
+  };
+  static enum tok classify(char c)
+  {
+  	return (enum tok)cf_tab0[((int64_t)((uint64_t)(((int64_t)((c)))) - (uint64_t)(((int64_t)-128ll))))];
+  }
+  
+  static int prec(enum tok t)
+  {
+  	return (int)((((uint32_t)((t)) <= (uint32_t)(((uint32_t)3u)))) ? (int32_t)(cf_tab1[((uint64_t)((t)))]) : (int32_t)(((int32_t)0)));
+  }
+  
+  int main(int argc, char **argv)
+  {
+  	const char *s = argv[1];
+  	int depth = 0, ops = 0, nums = 0, maxp = 0;
+  	for (; *s; s++) {
+  		enum tok t = classify(*s);
+  		if (t == T_LP)
+  			depth++;
+  		else if (t == T_RP)
+  			depth--;
+  		else if (t == T_NUM)
+  			nums++;
+  		else if (t != T_OTHER) {
+  			ops++;
+  			if (((int)((int32_t)(((int32_t)(((((((int32_t)(((int32_t)(((((int32_t)(((int32_t)(((uint32_t)((t)) == (uint32_t)(((uint32_t)0u)))))) != (int32_t)(((int32_t)0)))) || (((int32_t)(((int32_t)(((uint32_t)((t)) == (uint32_t)(((uint32_t)1u)))))) != (int32_t)(((int32_t)0)))))))) == (int32_t)(((int32_t)0)))) && (((int32_t)(((int32_t)(((((int32_t)(((int32_t)(((uint32_t)((t)) == (uint32_t)(((uint32_t)2u)))))) != (int32_t)(((int32_t)0)))) || (((int32_t)(((int32_t)(((uint32_t)((t)) == (uint32_t)(((uint32_t)3u)))))) != (int32_t)(((int32_t)0)))))))) == (int32_t)(((int32_t)0)))))) ? (int32_t)(((int32_t)0)) : (int32_t)(((((int32_t)(((int32_t)(((((int32_t)(((int32_t)(((uint32_t)((t)) == (uint32_t)(((uint32_t)0u)))))) != (int32_t)(((int32_t)0)))) || (((int32_t)(((int32_t)(((uint32_t)((t)) == (uint32_t)(((uint32_t)1u)))))) != (int32_t)(((int32_t)0)))))))) == (int32_t)(((int32_t)0)))) ? (int32_t)(((int32_t)2)) : (int32_t)(((int32_t)1)))))) > (int32_t)((maxp)))))))
+  				maxp = prec(t);
+  		}
+  	}
+  	printf("%d numbers, %d operators (precedence %d), depth %d\n", nums, ops,
+  	    maxp, depth);
+  	return depth != 0;
+  }
+> c optimize cfront/macro5.c nofile contract cfront/macro5.ucm
+c optimize: 2 functions, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v3
+  vowels (line 6): not lowered: line 6: a parameter that is not an integer or a float (s)
+  main (line 15): not lowered: line 15: a parameter that is not an integer or a float (argv)
+  main: architecture rewrite (a hint: not applied, the option macro applies it): stack: the malloc of 16 bytes at line 17 becomes a buffer of main (its objects never outlive it) (validated over the contract); hoist strlen(s) out of the loop at line 9 (it returned the same value all through each run of the loop) (validated over the contract)
+    proof: each rewrite as stated, the whole program validated on all 18278 inputs of the contract; cost 336.4 -> 291.2 cycles per run
+    changed lines (not applied):
+      	{ unsigned long ucas_h0 = strlen(s); for (k = 0; k < (int)ucas_h0; k++)
+      			n++; }
+      	union { long double ucas_a; void *ucas_p; unsigned char ucas_b[16]; } ucas_hs0;
+      	char *copy = ((void *)ucas_hs0.ucas_b);	/* never checked, freed in this frame */
+      	(void)0;
+  main (line 15): macro rewrite (a hint: not applied, the option macro applies it): 2 behaviours over 18278 inputs, 2 tables; the behaviour chosen by a table over the whole input
+    proof: exhaustive over the contract (all 18278 inputs run through both programs: translation validation); cost 336.4 -> 282.0 cycles per run
+    e.g. argc = 2, argv[1] = "a": stdout "a has 1 vowel\n"; return 0
+    code (not applied):
+      #ifndef UCAS_MACRO_HELPERS
+      #define UCAS_MACRO_HELPERS
+      static long ucas_m_slen(const char *s) { long n = 0; while (s[n]) n++; return n; }
+      static long ucas_m_sdec(const char *s) { long v = 0; int g = *s == '-'; s += g; while (*s) v = v * 10 + (*s++ - '0'); return g ? -v : v; }
+      static long ucas_m_sidx(const char *s, long lmin, long r, int clo)
+      {
+      	long n = ucas_m_slen(s), b = 0, p = 1, ix = 0, k;
+      	for (k = 0; k < n; k++) { if (k >= lmin) b += p; p *= r; }
+      	for (k = n - 1; k >= 0; k--) ix = ix * r + ((unsigned char)s[k] - clo);
+      	return b + ix;
+      }
+      static long ucas_m_streq(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
+      static long ucas_m_sch(const char *s, int k) { int j; for (j = 0; j < k; j++) if (!s[j]) return -1; return s[k] ? (unsigned char)s[k] : -1; }
+      #endif
+      static const unsigned char ucas0_t0[18278] = {
+      	0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1,
+      	1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0,
+      	0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0,
+      	0, 0, 0, 0, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1,
+      	1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1,
+      	1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1,
+      	1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1,
+      	0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1,
+      	1, 1, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0,
+      	1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1,
+      	0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1,
+      	0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1,
+      	1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1,
+      	0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1,
+      	1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0,
+      	0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0,
+      	0, 0, 0, 0, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1,
+      	1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1,
+      	1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1,
+      	1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1,
+      	0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1,
+      	1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1,
+      	0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1,
+      	0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1,
+      	0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0,
+      	0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0,
+      	0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1,
+      	1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 0, 1,
+      	1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1,
+      	1, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1,
+      	1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1,
+      	1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1,
+      	1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1,
+      	0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1,
+      	1, 1, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0,
+      	1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1,
+      	0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1,
+      	0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1,
+      	1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1,
+      	0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1,
+      	1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 0, 1,
+      	1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1,
+      	1, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1,
+      	1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1,
+      	1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+      ...
+optimised C:
+  /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
+  #include <stdio.h>
+  #include <string.h>
+  #include <stdlib.h>
+  
+  /* counts the vowels of a word, the classic way: strlen in the condition */
+  static int vowels(const char *s)
+  {
+  	int k, n = 0;
+  	for (k = 0; k < (int)strlen(s); k++)
+  		if (strchr("aeiou", s[k]) != NULL)
+  			n++;
+  	return n;
+  }
+  
+  int main(int argc, char **argv)
+  {
+  	char *copy = malloc(16);	/* never checked, freed in this frame */
+  	int k, v;
+  	for (k = 0; argv[1][k] && k < 15; k++)
+  		copy[k] = argv[1][k];
+  	copy[k] = 0;
+  	v = vowels(copy);
+  	printf("%s has %d vowel%s\n", copy, v, v == 1 ? "" : "s");
+  	free(copy);
+  	return 0;
+  }
+> c optimize cfront/macro6.c nofile contract cfront/macro6.ucm macro
+c optimize: 2 functions, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v3
+  roll (line 5): not lowered: line 7: a call of rand (not defined in this file)
+  main (line 11): not lowered: line 11: a parameter that is not an integer or a float (argv)
+  macro rewrite of roll: not done: calls rand, which is outside the translation unit and has no model (the whitelist: add `model PROTO = EXPR` or `order PROTO` to the contract) (line 7, at n = 1)
+optimised C:
+  /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
+  #include <stdio.h>
+  #include <stdlib.h>
+  
+  /* the whitelist: rand is outside the file and has no model */
+  int roll(int n)
+  {
+  	return rand() % n + 1;
+  }
+  
+  /* a checked allocation: the program expects malloc to fail sometimes */
+  int main(int argc, char **argv)
+  {
+  	int *p = malloc(sizeof *p);
+  	if (p == NULL)
+  		return 1;
+  	*p = argc;
+  	printf("%d\n", *p);
+  	free(p);
+  	return 0;
+  }
+> c optimize cfront/macro6.c nofile contract cfront/macro6c.ucm macro
+c optimize: 2 functions, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v3
+  roll (line 5): not lowered: line 7: a call of rand (not defined in this file)
+  main (line 11): not lowered: line 11: a parameter that is not an integer or a float (argv)
+  macro rewrite of main: not done: malloc's result is checked for null at line 14: the program expects it to fail; the contract must say `assume malloc ok` (line 13, at argc = 1)
+optimised C:
+  /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
+  #include <stdio.h>
+  #include <stdlib.h>
+  
+  /* the whitelist: rand is outside the file and has no model */
+  int roll(int n)
+  {
+  	return rand() % n + 1;
+  }
+  
+  /* a checked allocation: the program expects malloc to fail sometimes */
+  int main(int argc, char **argv)
+  {
+  	int *p = malloc(sizeof *p);
+  	if (p == NULL)
+  		return 1;
+  	*p = argc;
+  	printf("%d\n", *p);
+  	free(p);
+  	return 0;
+  }
+> c optimize cfront/macro6.c nofile contract cfront/macro6b.ucm macro
+c optimize: 2 functions, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v3
+  roll (line 5): not lowered: line 7: a call of rand (not defined in this file)
+  main (line 11): not lowered: line 11: a parameter that is not an integer or a float (argv)
+  main: architecture rewrite (not applied: the macro rewrite is cheaper): stack: the malloc of 4 bytes at line 13 becomes a buffer of main (its objects never outlive it) (validated over the contract)
+    proof: each rewrite as stated, the whole program validated on all 3 inputs of the contract; cost 119.0 -> 79.5 cycles per run
+    changed lines (not applied):
+      	union { long double ucas_a; void *ucas_p; unsigned char ucas_b[4]; } ucas_hs0;
+      	int *p = ((void *)ucas_hs0.ucas_b);
+      	(void)0;
+  main (line 11): macro rewrite: 1 behaviour over 3 inputs
+    proof: exhaustive over the contract (all 3 inputs run through both programs: translation validation); cost 119.0 -> 70.0 cycles per run
+    e.g. argc = 1: stdout "1\n"; return 0
+optimised C:
+  /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
+  #include <stdio.h>
+  #include <stdlib.h>
+  
+  /* the whitelist: rand is outside the file and has no model */
+  int roll(int n)
+  {
+  	return rand() % n + 1;
+  }
+  
+  /* a checked allocation: the program expects malloc to fail sometimes */
+  int main(int argc, char **argv)
+  {
+  	/* ucas macro rewrite: 3 inputs, 1 behaviour; see the report */
+  	long ucas_f0 = (long)argc;
+  	printf("%ld\n", (ucas_f0 + 0L));
+  	return (int)0L;
+  }
+  
+> c optimize cfront/macro1.c nofile contract cfront/macro6c.ucm macro
+c optimize: 3 functions, 2 rewrites proved (0 exhaustive, 2 by SAT) for x86-64-v3
+  estimated cost of the rewritten values on x86-64-v3: 38.0 -> 33.0 cycles
+  apply (line 18): a ?: that always takes its first arm
+    proof: sat (proved by SAT: 20837 AIG nodes, 267 conflicts); cost 19.0 -> 16.5
+    over: c in [0, 4294967295] (from the call sites), a in [-2147483648, 2147483647] (from the call sites), b in [3, 3] (from the call sites)
+  main (line 42): store 0: a ?: that always takes its first arm
+    proof: sat (proved by SAT: 1370 AIG nodes, 225 conflicts; per stored value, over the loads); cost 19.0 -> 16.5 per element (loads and stores kept, in order)
+    before: v[k] = apply(c, k, 3);
+  lookup (line 9): not lowered: line 9: a parameter that is not an integer or a float (s)
+  main (line 28): not lowered: line 28: a parameter that is not an integer or a float (argv)
+  main (line 42): not vectorised: an operation without a vector form here (undefined)
+  main (line 44): proposed, not applied: 256-bit vectors, 8 lanes of 32 bits (avx avx2), reductions reassociated (exact mod 2^n); 8 lanes proved (8 equal DAGs, 0 exhaustive, 0 SAT); proof: lanes (each lane of each store proved equal to the scalar body); clang -O2 vectorises such loops itself: 'bench' measures against it, 'vectorize' applies
+    code (not applied):
+      {
+      	k = 0;
+      #if defined(__AVX__) && defined(__AVX2__)
+      	{
+      	__m256i cf_acc0_0 = _mm256_set1_epi32((int32_t)0);
+      	__m256i cf_acc0_1 = _mm256_set1_epi32((int32_t)0);
+      	__m256i cf_acc0_2 = _mm256_set1_epi32((int32_t)0);
+      	__m256i cf_acc0_3 = _mm256_set1_epi32((int32_t)0);
+      	for (; k < (4) && (unsigned)((unsigned)(4) - (unsigned)k) >= 32; k += 32) {
+      	    {
+      		const int32_t cf_i = k + 0;
+      		__m256i cf_v0 = _mm256_loadu_si256((const void *)((v) + cf_i));
+      		cf_acc0_0 = _mm256_add_epi32(cf_acc0_0, cf_v0);
+      	    }
+      	    {
+      		const int32_t cf_i = k + 8;
+      		__m256i cf_v0 = _mm256_loadu_si256((const void *)((v) + cf_i));
+      		cf_acc0_1 = _mm256_add_epi32(cf_acc0_1, cf_v0);
+      	    }
+      	    {
+      		const int32_t cf_i = k + 16;
+      		__m256i cf_v0 = _mm256_loadu_si256((const void *)((v) + cf_i));
+      		cf_acc0_2 = _mm256_add_epi32(cf_acc0_2, cf_v0);
+      	    }
+      	    {
+      		const int32_t cf_i = k + 24;
+      		__m256i cf_v0 = _mm256_loadu_si256((const void *)((v) + cf_i));
+      		cf_acc0_3 = _mm256_add_epi32(cf_acc0_3, cf_v0);
+      	    }
+      	}
+      	for (; k < (4) && (unsigned)((unsigned)(4) - (unsigned)k) >= 8; k += 8) {
+      	    {
+      		const int32_t cf_i = k + 0;
+      		__m256i cf_v0 = _mm256_loadu_si256((const void *)((v) + cf_i));
+      		cf_acc0_0 = _mm256_add_epi32(cf_acc0_0, cf_v0);
+      	    }
+      	}
+      	cf_acc0_0 = _mm256_add_epi32(cf_acc0_0, cf_acc0_1);
+      	cf_acc0_0 = _mm256_add_epi32(cf_acc0_0, cf_acc0_2);
+      	cf_acc0_0 = _mm256_add_epi32(cf_acc0_0, cf_acc0_3);
+      	{
+      		int32_t cf_part[8];
+      		_mm256_storeu_si256((void *)cf_part, cf_acc0_0);
+      		for (int cf_j = 0; cf_j < 8; cf_j++)
+      			sum = (int32_t)((uint32_t)sum + (uint32_t)cf_part[cf_j]);
+      	}
+      	}
+      #endif
+      	for (; k < (4); k += 1) {
+      		const int32_t cf_ld0 = (v)[(long)((int64_t)((k)))];
+      		const int32_t cf_rn0 = (int)((int32_t)((uint32_t)((sum)) + (uint32_t)((cf_ld0))));
+      		sum = cf_rn0;
+      	}
+      }
+  macro rewrite of main: not done: reads argv[1], which has no bound in the contract (the whitelist: add an input line) (line 13, at argc = 2)
+optimised C:
+  /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
+  #include <stdint.h>
+  #include <stdio.h>
+  #include <stdlib.h>
+  #include <string.h>
+  
+  /* a command named on the command line, looked up by name */
+  enum cmd { CMD_ADD, CMD_SUB, CMD_MUL, CMD_NONE };
+  static const char *const names[] = {"add", "sub", "mul"};
+  
+  static enum cmd lookup(const char *s)
+  {
+  	int k;
+  	for (k = 0; k < 3; k++)
+  		if (strcmp(s, names[k]) == 0)
+  			return (enum cmd)k;
+  	return CMD_NONE;
+  }
+  
+  static int apply(enum cmd c, int a, int b)
+  {
+  	return (int)((((((((uint32_t)((c)) != (uint32_t)(((uint32_t)0u)))) && (((uint32_t)((c)) != (uint32_t)(((uint32_t)1u)))))) && (((uint32_t)((c)) != (uint32_t)(((uint32_t)2u)))))) ? (int32_t)(((int32_t)0)) : (int32_t)(((((uint32_t)((c)) == (uint32_t)(((uint32_t)2u)))) ? (int32_t)(((int32_t)((uint32_t)((a)) * (uint32_t)((b))))) : (int32_t)(((((uint32_t)((c)) == (uint32_t)(((uint32_t)1u)))) ? (int32_t)(((int32_t)((uint32_t)((a)) - (uint32_t)((b))))) : (int32_t)(((int32_t)((uint32_t)((a)) + (uint32_t)((b))))))))));
+  }
+  
+  int main(int argc, char **argv)
+  {
+  	int *v = malloc(4 * sizeof *v);	/* never checked: assumed to succeed */
+  	int k, sum = 0;
+  	enum cmd c;
+  	if (argc < 2) {
+  		fprintf(stderr, "usage: %s add|sub|mul\n", "calc");
+  		return 2;
+  	}
+  	c = lookup(argv[1]);
+  	if (c == CMD_NONE) {
+  		fprintf(stderr, "unknown command %s\n", argv[1]);
+  		return 1;
+  	}
+  	for (k = 0; k < 4; k++)
+  		{
+  		v[k] = (int)((((((((uint32_t)((c)) != (uint32_t)(((uint32_t)0u)))) && (((uint32_t)((c)) != (uint32_t)(((uint32_t)1u)))))) && (((uint32_t)((c)) != (uint32_t)(((uint32_t)2u)))))) ? (int32_t)(((int32_t)0)) : (int32_t)(((((uint32_t)((c)) == (uint32_t)(((uint32_t)2u)))) ? (int32_t)(((int32_t)((uint32_t)(((int32_t)3)) * (uint32_t)((k))))) : (int32_t)(((((uint32_t)((c)) == (uint32_t)(((uint32_t)1u)))) ? (int32_t)(((int32_t)((uint32_t)((k)) - (uint32_t)(((int32_t)3))))) : (int32_t)(((int32_t)((uint32_t)((k)) + (uint32_t)(((int32_t)3))))))))));
+  	}
+  	for (k = 0; k < 4; k++)
+  		sum += v[k];
+  	printf("%s: %d %d %d %d (sum %d)\n", argv[1], v[0], v[1], v[2], v[3], sum);
+  	free(v);
+  	return 0;
+  }
+> c optimize cfront/macro6.c nofile contract cfront/macro6d.ucm macro
+error: c: contract line 1: input NAME LO HI

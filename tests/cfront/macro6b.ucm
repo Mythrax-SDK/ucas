@@ -1,0 +1,2 @@
+input argc 1 3
+assume malloc ok

@@ -7859,7 +7859,7 @@ c optimize: 4 functions, 4 rewrites proved (1 exhaustive, 2 by SAT, 1 by algebra
 
 | command | |
 |---|---|
-| `c optimize FILE\|block [target T] [budget S] [assume NAME LO HI] [wrapv] [check] [bench] [vectorize] [reassoc] [mca] [nofile] [timed] [trace] [vecstub] [keep]` | rewrite; `FILE.opt.c` is written unless `nofile` (or a block) |
+| `c optimize FILE\|block [target T] [budget S] [assume NAME LO HI] [wrapv] [check] [bench] [vectorize] [reassoc] [mca] [nofile] [timed] [trace] [vecstub] [keep] [contract FILE] [macro] [mpoints N] [nomacro]` | rewrite; `FILE.opt.c` is written unless `nofile` (or a block) |
 | `c lower FILE\|block [wrapv]` | each function as one ucas value of its parameters, with C's UB as a domain; for the others, each counted loop's IR |
 | `c targets` | the targets and their instruction-set features |
 
@@ -8269,6 +8269,49 @@ more than one input word, of sequences longer than 3, and with pext,
 pclmul or vpermb as searched templates (the gf2 engine supplies pext,
 pdep and pclmul forms directly); `error E` is accepted but only proposes
 (no numeric bound is derived for a symbolic trip count).
+
+### Macro rewrites
+
+Off by default, and not meant to be read (macro.md has the design and
+the literature).  The macro rewrite replaces a whole entry (`main`, or a
+function a contract names) with a program built from its traces on
+every input the contract allows.  The architecture rewrites keep the
+program and change its structure: a pure function as a table, a
+function rebuilt over its parameters' whole types, an enum re-encoded so
+a classifier becomes the identity, a malloc as a buffer of its frame, a
+pure call hoisted out of a loop.  Each is validated by running the
+original and the rewrite on every input of the contract (or proved for
+every input, where the report says so) and priced by the same cost meter
+on the target.  `c optimize` runs both and shows them as hints, with
+their code, when they beat what it does alone; `macro` applies the
+cheaper where it beats the original.
+
+```
+> c optimize cfront/macro2.c nofile contract cfront/macro2.ucm macro      (tests/cfmacro.ucas)
+  main: architecture rewrite (not applied: the macro rewrite is cheaper): tabulate steps: a table of 99 values over x in [1, 99] (exact for every input)
+    proof: each rewrite as stated, the whole program validated on all 110 inputs of the contract; cost 29186.9 -> 1242.4 cycles per run
+  main (line 18): macro rewrite: 3 behaviours over 110 inputs; the behaviour chosen by a decision tree
+    proof: exhaustive over the contract (all 110 inputs run through both programs: translation validation); cost 29186.9 -> 302.4 cycles per run
+    e.g. argc = 2, argv[1] = "0": log_event(1, "longest"); stdout "longest chain up to 1: 1 (0 steps)\n"; return 0
+```
+
+The contract is a whitelist.  Every input read needs a bound (`input
+argc 2 2`, `input argv[1] str 1 2 '0' '9'`, `input x 1 1000`).  Every
+function outside the file needs a pure model (`model int clampi(int x,
+int lo, int hi) = ...`, checked pure while it runs) or must be an
+ordering hole (`order void log_event(int code, const char *what)`: its
+calls, in order, are output; it clobbers no memory).  The C library is
+built in.  An error the program never checks for is assumed not to
+happen (an unchecked `malloc` succeeds); one it does check needs `assume
+malloc ok`.  `points N` and `steps N` cap the domain and a run (also
+`mpoints N` on the command line); `nomacro` skips the pass.  JSON: the
+`c_optimize` result gains `macro` and `architecture` objects (`applied`,
+`what`, `cost_before`, `cost_after`, `cost_optimize`, `code`).
+
+Measured on this host (clang -O2): macro3.c's `steps` over 1..1000 runs
+in 0.031 s as the macro rewrite's table against 1.367 s as the loop.
+The rewritten programs compiled and run against the originals agree on
+stdout, stderr and the exit status.
 
 ## x86-64
 

@@ -1,0 +1,2 @@
+input argc 1 2
+input argv[1] str 3 3 97 109

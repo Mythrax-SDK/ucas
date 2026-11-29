@@ -150,3 +150,14 @@ geometric sums; float sums of polynomials are proposed in closed form
 documentation.  Not done: fsimp's float rewrites and minimax
 approximations (nothing to approximate: libm calls are not lowered),
 synthesis over several input words or longer sequences.
+
+## Status (macro rewrites)
+
+Done (branch `macro`): macro.md.  `src/cf_macro.c` has the contract (a
+whitelist: bounded inputs, pure models, ordering holes), a C interpreter
+with libc built in and a cost meter, the macro rewrite (traces grouped
+by skeleton, values fitted by forms, decision trees and tables,
+validated on every input) and `src/cf_arch.inc` the architecture
+rewrites (tabulate, rebuild, re-encode an enum, stack, hoist), applied
+greedily while they pay.  Hints by default; the option `macro` applies.
+Not done: see macro.md "Not done".

@@ -482,6 +482,8 @@ static struct {
 	uint32_t nstatic_o, nstatic_gt;
 	size_t nstatic_h;
 	uint32_t frame, nframe;	/* the current frame's id, ids given */
+	uint32_t *chk;		/* per call node: the line its allocation's
+				 * result is checked at (an error expected) */
 } M;
 
 /* the trace table, over all runs */
@@ -2508,6 +2510,11 @@ builtin(uint32_t n, const char *name, struct mv *av, uint32_t *at_, int na)
 		free(b.p);
 		return mvi(av[2].u);
 	}
+	if ((!strcmp(name, "malloc") || !strcmp(name, "calloc") ||
+	    !strcmp(name, "realloc")) && M.chk[n])
+		mstop(RUN_REFUSE, n, "%s's result is checked for null at line %u: "
+		    "the program expects it to fail; the contract must say `assume "
+		    "%s ok`", name, M.chk[n], name);
 	if (!strcmp(name, "malloc") || !strcmp(name, "calloc")) {
 		uint64_t sz = av[0].u;
 		uint32_t ob;
@@ -3078,6 +3085,8 @@ prepare(struct cf_unit *u, const struct mc_contract *c, char *err,
 	free(M.gobj);
 	free(M.sobj);
 	sb_clear(&M.strb);
+	free(M.chk);
+	M.chk = xcalloc(AM.n + 1, sizeof *M.chk);
 	M.dty = xcalloc(AM.n + 1, sizeof *M.dty);
 	M.par = xcalloc(AM.n + 1, sizeof *M.par);
 	M.strix = xcalloc(AM.n + 1, sizeof *M.strix);
@@ -3170,14 +3179,12 @@ prepare(struct cf_unit *u, const struct mc_contract *c, char *err,
 		if (AM.kind[n] == CA_CALL && (k = callee_sym(n)) != NOTOK) {
 			const char *nm = sym_str(SM.name[k]);
 			uint32_t line;
+			/* refused when it runs (run_point's builtin): only an
+			 * allocation the entry reaches matters */
 			if ((!strcmp(nm, "malloc") || !strcmp(nm, "calloc") ||
 			    !strcmp(nm, "realloc")) && !SM.decl[k] &&
-			    (line = alloc_checked(n)) != 0 && !contract_ok(c, nm)) {
-				snprintf(err, en, "%s's result is checked for null at "
-				    "line %u: the program expects it to fail; the "
-				    "contract must say `assume %s ok`", nm, line, nm);
-				return 0;
-			}
+			    (line = alloc_checked(n)) != 0 && !contract_ok(c, nm))
+				M.chk[n] = line;
 		}
 	}
 	return 1;

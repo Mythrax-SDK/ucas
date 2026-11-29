@@ -1,0 +1,7 @@
+# main reads argv[1]: one or two decimal digits
+input argc 2 2
+input argv[1] str 1 2 '0' '9'
+# a pure function outside the file, modelled
+model int clampi(int x, int lo, int hi) = x < lo ? lo : x > hi ? hi : x
+# an ordering hole: its calls, in order, are output; it clobbers nothing
+order void log_event(int code, const char *what)

@@ -1,0 +1,28 @@
+# The macro rewrite and the architecture rewrites (macro.md, README
+# "Macro rewrites").  A contract (the whitelist) bounds every input and
+# models every function outside the file; each rewrite is validated by
+# running both programs on every input the contract allows.
+#
+# a search over a bounded argv[1], an ordering hole (log_event) and a
+# pure model (clampi): applied (macro); the architecture rewrite
+# (steps tabulated) is cheaper than the original but not than this
+c optimize cfront/macro2.c nofile contract cfront/macro2.ucm macro
+# a library function: the contract names the entry; a hint, not applied
+c optimize cfront/macro3.c nofile contract cfront/macro3.ucm
+# a command lookup through strcmp and an enum: the behaviours, chosen by
+# a decision tree over the program's own string literals; not cheaper
+c optimize cfront/macro1.c nofile contract cfront/macro1.ucm macro
+# a tokenizer: every architecture rewrite tried, with its price (trace),
+# the enum re-encoded to the characters' codes among them
+c optimize cfront/macro4.c nofile contract cfront/macro4.ucm trace
+# a heap buffer moved to its frame and strlen hoisted out of a loop
+c optimize cfront/macro5.c nofile contract cfront/macro5.ucm
+#
+# refused: rand has no model; malloc's result is checked (the program
+# expects an error) until the contract says it never fails; argv[1]
+# read without a bound; a bad contract
+c optimize cfront/macro6.c nofile contract cfront/macro6.ucm macro
+c optimize cfront/macro6.c nofile contract cfront/macro6c.ucm macro
+c optimize cfront/macro6.c nofile contract cfront/macro6b.ucm macro
+c optimize cfront/macro1.c nofile contract cfront/macro6c.ucm macro
+c optimize cfront/macro6.c nofile contract cfront/macro6d.ucm macro
