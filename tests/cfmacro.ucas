@@ -32,3 +32,7 @@ c optimize cfront/macro6.c nofile contract cfront/macro6d.ucm macro
 # re-encoded for its classifier and the table indexed by it laid out
 # anew (proved for every input), priced over the classifier's 256 inputs
 c optimize cfront/macro7.c nofile trace
+#
+# particles: an array of structures used field by field becomes one array
+# per field, then the arrays narrow to the ranges their values stay in
+c optimize cfront/macro8.c nofile contract cfront/macro8.ucm trace macro

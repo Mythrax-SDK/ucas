@@ -1226,6 +1226,186 @@ prop_hoist(const char *src, int k, struct arch_cand *cd)
 	return 1;
 }
 
+/* ---- narrow: an integer array to the type its values fit ---- */
+
+/* every use of s is s[i] (it never decays to a pointer or is taken
+ * whole), and its declaration declares only it */
+static int
+indexed_only(uint32_t s)
+{
+	uint32_t n, d = SM.decl[s];
+	int used = 0;
+
+	if (!d || AM.kind[d] != CA_DECL || (AM.kind[M.par[d]] == CA_BLOCK &&
+	    AM.iv[M.par[d]] == 1) || M.u->tk.file[AM.t0[d]] != 0)
+		return 0;
+	for (n = 1; n < AM.n; n++) {
+		uint32_t p = M.par[n];
+		if (AM.kind[n] != CA_ID || (uint32_t)AM.iv[n] != s)
+			continue;
+		if (AM.kind[p] != CA_INDEX || AM.a[p] != n)
+			return 0;
+		used = 1;
+	}
+	return used;
+}
+
+/* the declaration's type words replaced by ty (storage and qualifiers
+ * kept): its edit */
+static int
+retype_decl(uint32_t s, const char *ty, struct arch_edit *ed)
+{
+	uint32_t d = SM.decl[s], t, nt, f0, f1, dummy;
+	struct sbuf w = {0};
+
+	for (nt = AM.t0[d]; nt <= AM.t1[d]; nt++)
+		if (M.u->tk.kind[nt] == CK_ID && M.u->tk.sym[nt] == SM.name[s])
+			break;
+	if (nt > AM.t1[d] || nt == AM.t0[d] || !tok_span(AM.t0[d], &f0, &dummy) ||
+	    !tok_span(nt, &f1, &dummy))
+		return 0;
+	for (t = AM.t0[d]; t < nt; t++) {
+		size_t l;
+		const char *x = cf_tok_text(M.u, t, &l);
+		if ((l == 6 && !memcmp(x, "static", 6)) || (l == 5 &&
+		    !memcmp(x, "const", 5)) || (l == 8 && !memcmp(x, "volatile", 8)))
+			sb_printf(&w, "%.*s ", (int)l, x);
+		else if (M.u->tk.kind[t] != CK_ID)
+			return 0;	/* a pointer or something else */
+	}
+	sb_printf(&w, "%s ", ty);
+	ed->from = f0;
+	ed->to = f1;
+	ed->with = w.p;
+	return 1;
+}
+
+static int
+prop_narrow(const char *src, int k, struct arch_cand *cd)
+{
+	uint32_t s = OB.asym[k], ty = SM.ty[s], et, ob;
+	int64_t lo = OB.amin[k], hi = OB.amax[k];
+	const char *nt;
+	struct arch_edit ed;
+	unsigned nsz;
+
+	if (CT.kind[ty] != CT_ARRAY || CT.count[ty] < 64)
+		return 0;
+	et = CT.base[ty];
+	if (tcls(et) != TC_INT || CT.size[et] < 2 || CT.kind[et] == CT_ENUM ||
+	    !indexed_only(s))
+		return 0;
+	if (SM.kind[s] == CS_GLOBAL) {
+		/* statics start as zero; a const table's values are in its
+		 * object */
+		lo = lo < 0 ? lo : 0;
+		hi = hi > 0 ? hi : 0;
+		if ((ob = M.gobj[s]) != 0 && is_const_ty(ty)) {
+			uint32_t i, es = CT.size[et];
+			for (i = 0; i < (uint32_t)CT.count[ty]; i++) {
+				uint64_t u = 0;
+				int64_t x;
+				memcpy(&u, M.heap + M.o[ob].off + i * es, es);
+				x = (int64_t)norm(u, et);
+				lo = x < lo ? x : lo;
+				hi = x > hi ? x : hi;
+			}
+		} else if (is_const_ty(ty))
+			return 0;
+	}
+	nt = int_ctype(lo, hi);
+	nsz = !strcmp(nt, "unsigned char") || !strcmp(nt, "signed char") ? 1 :
+	    strstr(nt, "short") ? 2 : 4;
+	if (nsz >= CT.size[et])
+		return 0;
+	if (!retype_decl(s, nt, &ed))
+		return 0;
+	cd->src = splice(src, ed.from, ed.to, ed.with);
+	free(ed.with);
+	cd->kind = 5;
+	cd->proved_all = 0;
+	snprintf(cd->what, sizeof cd->what, "narrow %s (%u-byte elements) to %s: "
+	    "its values stay in [%lld, %lld]", sym_str(SM.name[s]), CT.size[et],
+	    nt, (long long)lo, (long long)hi);
+	return 1;
+}
+
+/* ---- soa: an array of structures as a structure of arrays ---- */
+
+static int
+prop_soa(const char *src, uint32_t s, struct arch_cand *cd)
+{
+	uint32_t ty = SM.ty[s], st, n, d = SM.decl[s], f, from, to;
+	struct arch_edit ed[257];
+	int ne = 0, z, ok = 1;
+	struct sbuf decl = {0};
+	const char *name = sym_str(SM.name[s]);
+
+	if (CT.kind[ty] != CT_ARRAY || CT.count[ty] < 2)
+		return 0;
+	st = ct_unqual(CT.base[ty]);
+	if (CT.kind[st] != CT_STRUCT || CT.nf[st] < 2 || !d ||
+	    AM.kind[d] != CA_DECL || AM.a[d] || (AM.kind[M.par[d]] == CA_BLOCK &&
+	    AM.iv[M.par[d]] == 1) || M.u->tk.file[AM.t0[d]] != 0 ||
+	    !cf_span(M.u, d, &from, &to))
+		return 0;
+	for (f = 0; f < CT.nf[st]; f++) {
+		int c = tcls(CT.fty[CT.fst[st] + f]);
+		if (c != TC_INT && c != TC_FLT && c != TC_DBL && c != TC_PTR)
+			return 0;
+	}
+	/* every use: s[i].f */
+	for (n = 1; n < AM.n && ok; n++) {
+		uint32_t p, q, i0, i1, m0, m1;
+		char nm[160];
+		if (AM.kind[n] != CA_ID || (uint32_t)AM.iv[n] != s)
+			continue;
+		p = M.par[n];
+		q = M.par[p];
+		if (AM.kind[p] != CA_INDEX || AM.a[p] != n || AM.kind[q] !=
+		    CA_MEMBER || AM.a[q] != p || ne >= 256 ||
+		    !cf_span(M.u, AM.b[p], &i0, &i1) || !cf_span(M.u, q, &m0, &m1)) {
+			ok = 0;
+			break;
+		}
+		snprintf(nm, sizeof nm, "ucas_%s_%s[%.*s]", name,
+		    sym_str(CT.fname[AM.iv[q]]), (int)(i1 - i0), M.u->ftext[0] + i0);
+		ed[ne].from = m0;
+		ed[ne].to = m1;
+		ed[ne++].with = strdup(nm);
+	}
+	if (!ok || ne == 0) {
+		for (z = 0; z < ne; z++)
+			free(ed[z].with);
+		return 0;
+	}
+	for (f = 0; f < CT.nf[st]; f++) {
+		char nm[160];
+		snprintf(nm, sizeof nm, "ucas_%s_%s", name,
+		    sym_str(CT.fname[CT.fst[st] + f]));
+		if (SM.stclass[s] == 's' || SM.kind[s] == CS_LOCAL)
+			sb_puts(&decl, SM.stclass[s] == 's' ? "static " : "");
+		else
+			sb_puts(&decl, "static ");
+		ct_str(&decl, ct_array(CT.fty[CT.fst[st] + f], CT.count[ty]), nm);
+		sb_puts(&decl, f + 1 < CT.nf[st] ? ";\n" : ";");
+	}
+	ed[ne].from = from;
+	ed[ne].to = to;
+	ed[ne++].with = decl.p;
+	cd->src = splice_n(src, ed, ne);
+	for (z = 0; z < ne; z++)
+		free(ed[z].with);
+	if (!cd->src)
+		return 0;
+	cd->kind = 6;
+	cd->proved_all = 0;
+	snprintf(cd->what, sizeof cd->what, "soa: %s (an array of %lld structs "
+	    "used field by field) as %u arrays, one per field", name,
+	    (long long)CT.count[ty], CT.nf[st]);
+	return 1;
+}
+
 /* ---- the search ---- */
 
 /* c optimize on src, without the macro pass: its output */
@@ -1280,7 +1460,7 @@ arch_entry(const char *src, const char *path, const struct cf_opts *o,
 	r->cost0 = cost;
 	best = cost;
 	for (round = 0; round < 6; round++) {
-		struct arch_cand cd[OB_FNS + OB_SITES + 24];
+		struct arch_cand cd[OB_FNS + OB_SITES + 40];
 		int nc = 0, k, bi = -1;
 		double bc = best;
 		struct cf_unit u;
@@ -1312,6 +1492,21 @@ arch_entry(const char *src, const char *path, const struct cf_opts *o,
 			memset(&cd[nc], 0, sizeof cd[nc]);
 			if (prop_hoist(cur, k, &cd[nc]))
 				nc++;
+		}
+		for (k = 0; k < (int)OB.nar && nc < OB_FNS + OB_SITES + 8; k++) {
+			memset(&cd[nc], 0, sizeof cd[nc]);
+			if (prop_narrow(cur, k, &cd[nc]))
+				nc++;
+		}
+		{
+			uint32_t g;
+			for (g = 0; g < SM.n && nc < OB_FNS + OB_SITES + 16; g++) {
+				if (SM.kind[g] != CS_GLOBAL && SM.kind[g] != CS_LOCAL)
+					continue;
+				memset(&cd[nc], 0, sizeof cd[nc]);
+				if (prop_soa(cur, g, &cd[nc]))
+					nc++;
+			}
 		}
 		/* the functions to rebuild over their whole parameter types */
 		{
@@ -1492,6 +1687,13 @@ arch_entry(const char *src, const char *path, const struct cf_opts *o,
 	r->text = cur;
 	r->steps = steps.p;
 	r->ok = 1;
+	if (getenv("UCAS_ARCH_FINAL")) {
+		FILE *fp = fopen(getenv("UCAS_ARCH_FINAL"), "w");
+		if (fp) {
+			fputs(r->out, fp);
+			fclose(fp);
+		}
+	}
 }
 
 /*

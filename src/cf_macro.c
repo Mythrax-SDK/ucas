@@ -418,6 +418,10 @@ static struct mc_ob {
 	uint32_t csn[256], csframe[256];
 	uint64_t csval[256];
 	uint8_t csvaries[256], csagain[256];
+	/* arrays: the range of the integers stored in each */
+	uint32_t nar;
+	uint32_t asym[64];
+	int64_t amin[64], amax[64];
 } OB;
 struct mv {
 	uint64_t u;
@@ -911,6 +915,23 @@ mstore(uint64_t a, uint32_t t, struct mv v, uint32_t at)
 		mstop(RUN_REFUSE, at, "a value of type %s (not modelled)",
 		    tname(t));
 	p = mem_at(a, CT.size[t], 1, at);
+	if (OB.on && c == TC_INT) {
+		uint32_t ob = AOBJ(a), sy = M.o[ob].sym, k;
+		if (M.o[ob].kind == MO_VAR && CT.kind[SM.ty[sy]] == CT_ARRAY) {
+			int64_t x = (int64_t)norm(v.u, t);
+			for (k = 0; k < OB.nar && OB.asym[k] != sy; k++)
+				;
+			if (k == OB.nar && k < 64) {
+				OB.asym[k] = sy;
+				OB.amin[k] = OB.amax[k] = x;
+				OB.nar++;
+			}
+			if (k < OB.nar) {
+				OB.amin[k] = x < OB.amin[k] ? x : OB.amin[k];
+				OB.amax[k] = x > OB.amax[k] ? x : OB.amax[k];
+			}
+		}
+	}
 	if (c == TC_FLT) {
 		float f = (float)v.d;
 		memcpy(p, &f, 4);
