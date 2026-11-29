@@ -1144,7 +1144,132 @@ var_obj(uint32_t s, uint32_t at)
 /* the cost meter: the target's per-operation numbers (cf_target) */
 #define COST(x) (M.nocost ? 0 : (M.cost += (x)))
 #define C_ALU (M.t->c_alu)
-#define C_BR (M.t->c_alu + 0.05 * M.t->c_branch_miss)
+/*
+ * The memory side and the branches, simulated (a model, not a
+ * measurement): an L1 data cache of 32 KB (8 ways) and an L2 of 1 MB
+ * (16 ways), 64-byte lines, LRU; an access that hits L1 costs the
+ * target's load, an L2 hit 14 cycles, a miss of both 40 (an L3 hit:
+ * typical figures, U. Drepper, "What every programmer should know about
+ * memory", 2007; J. L. Hennessy, D. A. Patterson, "Computer
+ * Architecture: A Quantitative Approach", ch. 2).  Each conditional
+ * branch has a 2-bit saturating counter (J. E. Smith, "A study of
+ * branch prediction strategies", ISCA 1981), each switch the last
+ * target it went to; a wrong guess costs the target's branch miss.
+ * The state is cold at the start of each run of main (a process) and
+ * warm across the runs of any other entry (a function called again and
+ * again, its inputs in a scrambled order).
+ */
+#define MC_L1S 64
+#define MC_L1W 8
+#define MC_L2S 1024
+#define MC_L2W 16
+#define MC_BP 4096
+static struct {
+	uint64_t l1[MC_L1S][MC_L1W], l2[MC_L2S][MC_L2W];
+	uint32_t a1[MC_L1S][MC_L1W], a2[MC_L2S][MC_L2W], tick;
+	uint8_t bp[MC_BP];
+	uint32_t bt[MC_BP];
+	long hits1, hits2, misses, bmiss;
+} UA;
+
+static void
+uarch_reset(void)
+{
+	memset(&UA, 0, sizeof UA);
+	memset(UA.l1, 0xff, sizeof UA.l1);
+	memset(UA.l2, 0xff, sizeof UA.l2);
+	memset(UA.bp, 1, sizeof UA.bp);	/* weakly not taken */
+}
+
+/* one line: 0 L1 hit, 1 L2 hit, 2 miss; filled in both */
+static int
+cache_line(uint64_t line)
+{
+	uint32_t s1 = (uint32_t)(line % MC_L1S), s2 = (uint32_t)(line % MC_L2S),
+	    w, v1 = 0, v2 = 0;
+	int r = 2;
+
+	UA.tick++;
+	for (w = 0; w < MC_L1W; w++)
+		if (UA.l1[s1][w] == line) {
+			UA.a1[s1][w] = UA.tick;
+			return 0;
+		}
+	for (w = 0; w < MC_L2W; w++)
+		if (UA.l2[s2][w] == line) {
+			UA.a2[s2][w] = UA.tick;
+			r = 1;
+			break;
+		}
+	if (r == 2) {
+		for (w = 1; w < MC_L2W; w++)
+			if (UA.a2[s2][w] < UA.a2[s2][v2])
+				v2 = w;
+		UA.l2[s2][v2] = line;
+		UA.a2[s2][v2] = UA.tick;
+	}
+	for (w = 1; w < MC_L1W; w++)
+		if (UA.a1[s1][w] < UA.a1[s1][v1])
+			v1 = w;
+	UA.l1[s1][v1] = line;
+	UA.a1[s1][v1] = UA.tick;
+	return r;
+}
+
+static double
+mem_cost(uint64_t a, uint32_t n)
+{
+	uint32_t ob = AOBJ(a);
+	uint64_t lin, l0, l1;
+	double c = 0;
+
+	if (ob == 0 || ob >= M.no)
+		return 0;
+	lin = (uint64_t)M.o[ob].off + AOFF(a);
+	l0 = lin / 64;
+	l1 = (lin + (n ? n : 1) - 1) / 64;
+	for (; l0 <= l1; l0++)
+		switch (cache_line(l0)) {
+		case 0: c += M.t->c_load; UA.hits1++; break;
+		case 1: c += 14; UA.hits2++; break;
+		default: c += 40; UA.misses++; break;
+		}
+	return c;
+}
+
+/* a conditional branch at node n went (taken) */
+static double
+branch_cost(uint32_t n, int taken)
+{
+	uint8_t *c = &UA.bp[n % MC_BP];
+	int guess = *c >= 2;
+
+	if (taken && *c < 3)
+		(*c)++;
+	else if (!taken && *c > 0)
+		(*c)--;
+	if (guess != taken) {
+		UA.bmiss++;
+		return M.t->c_alu + M.t->c_branch_miss;
+	}
+	return M.t->c_alu;
+}
+
+static double
+switch_cost(uint32_t n, uint32_t target)
+{
+	uint32_t *b = &UA.bt[n % MC_BP];
+	double c = 2 * M.t->c_alu;
+
+	if (*b != target) {
+		UA.bmiss++;
+		c += M.t->c_branch_miss;
+	}
+	*b = target;
+	return c;
+}
+
+#define MEMC(a, n) COST(mem_cost((a), (n)))
 
 /* memory reached through a pointer, an array or a global (locals are
  * registers) */
@@ -1386,9 +1511,10 @@ static int
 truth(uint32_t n)
 {
 	struct mv v = eval(n);
+	int t = truthv(v, M.dty[n]);
 
-	COST(C_BR);
-	return truthv(v, M.dty[n]);
+	COST(branch_cost(n, t));
+	return t;
 }
 
 /* ---- lvalues ---- */
@@ -1464,7 +1590,7 @@ rvalue_at(uint64_t a, uint32_t n)
 	if (c == TC_FUNC)
 		return mvi(a);
 	if (mem_access(n))
-		COST(M.t->c_load);
+		MEMC(a, CT.size[t]);
 	return mload(a, t, n);
 }
 
@@ -1550,7 +1676,7 @@ incdec(uint32_t n)
 	struct mv old, nw;
 
 	if (mem_access(lv))
-		COST(M.t->c_load);
+		MEMC(a, CT.size[lt]);
 	old = mload(a, lt, n);
 	if (tcls(lt) == TC_PTR)
 		nw = mvi(ptr_add(old.u, (inc ? 1 : -1) * (int64_t)elem_size(lt), n));
@@ -1575,7 +1701,7 @@ assign(uint32_t n)
 	if (op == '=') {
 		r = eval(rv);
 		if (mem_access(lv))
-			COST(M.t->c_load);
+			MEMC(a, CT.size[lt]);
 		store_to(a, lt, r, M.dty[rv], n);
 		return tcls(lt) == TC_AGG ? mvi(a) : conv(r, M.dty[rv], lt, n);
 	}
@@ -1584,7 +1710,7 @@ assign(uint32_t n)
 		struct mv old;
 		r = eval(rv);
 		if (mem_access(lv))
-			COST(2 * M.t->c_load);
+			MEMC(a, CT.size[lt]), MEMC(a, CT.size[lt]);
 		old = mload(a, lt, n);
 		if (tcls(lt) == TC_PTR)
 			rt = lt;
@@ -1865,7 +1991,7 @@ exec(uint32_t n)
 			return r == S_BRK ? S_NORM : r;
 		}
 		v = conv(eval(AM.a[n]), M.dty[AM.a[n]], vt, n);
-		COST(2 * C_ALU + 0.1 * M.t->c_branch_miss);
+		/* the cost once the target is known: below */
 		/* a case constant converted to the promoted type (6.8.4.2p5) */
 		tgt = 0;
 		{
@@ -1918,6 +2044,7 @@ exec(uint32_t n)
 		}
 		if (!tgt)
 			tgt = dflt;
+		COST(switch_cost(n, tgt));
 		if (!tgt)
 			return S_NORM;
 		M.seek = tgt;
@@ -1971,6 +2098,7 @@ cstr(uint64_t a, uint32_t *len, uint32_t at)
 		if (p[k] == 0) {
 			*len = k;
 			COST(1 + 0.25 * k);
+			MEMC(a, k + 1);
 			return p;
 		}
 	}
@@ -1985,6 +2113,7 @@ cbytes(uint64_t a, uint32_t n, uint32_t at)
 {
 	if (n == 0)
 		return (const uint8_t *)"";
+	MEMC(a, n);
 	return mem_at(a, n, 0, at);
 }
 
@@ -3209,7 +3338,29 @@ static struct {
 	int ismain;
 	int pin[MC_MAXARG + 8];	/* per parameter: its input, -1 none */
 	int np;
+	uint64_t mult;		/* the runs' order: i * mult mod total */
 } D;
+
+static uint64_t
+mc_gcd(uint64_t a, uint64_t b)
+{
+	while (b) {
+		uint64_t t = a % b;
+		a = b;
+		b = t;
+	}
+	return a;
+}
+
+/* the i-th run: in order for main (each run a process of its own),
+ * scrambled for a function (called again and again, warm) */
+static uint64_t
+point_at(uint64_t i)
+{
+	if (D.ismain || D.total < 3)
+		return i;
+	return (uint64_t)(((unsigned __int128)i * D.mult) % D.total);
+}
 
 static uint64_t
 str_count(const struct mc_input *in)
@@ -3375,6 +3526,10 @@ domain(uint32_t entry, char *err, size_t en)
 		return 0;
 	}
 	static_region();
+	D.mult = 0x9E3779B97F4A7C15ULL % (D.total ? D.total : 1);
+	while (D.total > 2 && (D.mult < 2 || mc_gcd(D.mult, D.total) != 1))
+		D.mult++;
+	uarch_reset();
 	return 1;
 }
 
@@ -3445,6 +3600,8 @@ run_point(uint64_t p)
 
 	point_vals(p, iv);
 	M.ival = iv;
+	if (D.ismain)
+		uarch_reset();
 	if (M.static_ok) {
 		for (k = M.nstatic_gt; k < M.ngt; k++)
 			M.gobj[M.gtouch[k]] = 0;
@@ -5384,7 +5541,7 @@ macro_entry(const char *src, const char *path, const struct cf_opts *o,
 {
 	struct cf_unit u, u2;
 	uint32_t s, fn, from, to, bfrom, bto;
-	uint64_t p;
+	uint64_t p, pi;
 	struct sbuf pre = {0}, body = {0}, sum = {0}, nt = {0};
 	clock_t t0 = clock();
 	double budget = o->budget > 0 ? o->budget : 10;
@@ -5426,7 +5583,8 @@ macro_entry(const char *src, const char *path, const struct cf_opts *o,
 	P.st = xcalloc(D.total, 1);
 	P.ev0 = xcalloc(D.total, sizeof *P.ev0);
 	P.nev = xcalloc(D.total, sizeof *P.nev);
-	for (p = 0; p < D.total; p++) {
+	for (pi = 0; pi < D.total; pi++) {
+		p = point_at(pi);
 		int64_t iv[MC_MAXIN];
 		int st;
 		point_vals(p, iv);
@@ -5543,7 +5701,8 @@ macro_entry(const char *src, const char *path, const struct cf_opts *o,
 				cf_unit_free(&u2);
 				continue;
 			}
-			for (p = 0; p < D.total && !bad; p++) {
+			for (pi = 0; pi < D.total && !bad; pi++) {
+				p = point_at(pi);
 				uint32_t e1 = EV.n, v1 = VA.n;
 				size_t b1 = BY.n;
 				int st, eq;
@@ -5607,7 +5766,8 @@ macro_entry(const char *src, const char *path, const struct cf_opts *o,
 			s2 = entry_sym(&u2, ename);
 			if (s2 != NOTOK && prepare(&u2, c, why2, sizeof why2) &&
 			    domain(s2, why2, sizeof why2)) {
-				for (p = 0; p < D.total && okb; p++) {
+				for (pi = 0; pi < D.total && okb; pi++) {
+					p = point_at(pi);
 					uint32_t e1 = EV.n, v1 = VA.n;
 					size_t b1 = BY.n;
 					if (P.st[p] != RUN_OK)

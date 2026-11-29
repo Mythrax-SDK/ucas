@@ -233,7 +233,7 @@ arch_runall(const char *src, const char *path, const struct cf_opts *o,
 {
 	struct cf_unit ul, *up = keep ? keep : &ul;
 	uint32_t s;
-	uint64_t p;
+	uint64_t p, pi;
 	double cost = 0;
 	long n = 0;
 
@@ -258,10 +258,11 @@ arch_runall(const char *src, const char *path, const struct cf_opts *o,
 		memset(&OB, 0, sizeof OB);
 		OB.on = 1;
 	}
-	for (p = 0; p < D.total; p++) {
+	for (pi = 0; pi < D.total; pi++) {
 		int64_t iv[MC_MAXIN];
 		int st;
 		uint32_t e1 = EV.n, v1 = VA.n;
+		p = point_at(pi);
 		size_t b1 = BY.n;
 		point_vals(p, iv);
 		M.ival = iv;
@@ -1335,7 +1336,7 @@ arch_entry(const char *src, const char *path, const struct cf_opts *o,
 		char *out = optimize_text(cur, path, o, c->tail.p);
 		double cf = out ? arch_runall(out, path, o, c, ename, 0, 0, NULL, why,
 		    sizeof why) : -1;
-		if (cf >= 0) {
+		if (cf >= 0 && cf <= best) {
 			r->out = out;
 			r->cost1 = cf;
 		} else {

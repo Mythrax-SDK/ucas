@@ -292,7 +292,7 @@ macro_section(const char *src, const char *path, const struct cf_opts *o,
 	na = cf_arch(src, path, o, &ar, 1);
 	cf_macro_baseline = NULL;
 	if (na && ar.ok && (o->macro ? ar.cost1 < ar.cost0 :
-	    ar.cost1 < 0.95 * ar.costn)) {
+	    ar.cost1 < 0.95 * (ar.costn < ar.cost0 ? ar.costn : ar.cost0))) {
 		arch_apply = o->macro;
 		for (k = 0; k < n; k++)
 			if (m[k].ok && !strcmp(m[k].entry, ar.entry) &&
@@ -311,8 +311,11 @@ macro_section(const char *src, const char *path, const struct cf_opts *o,
 		    ar.cost1, ar.costn);
 	for (k = 0; k < n; k++) {
 		struct cf_macro *x = &m[k];
+		/* the hint must beat the better of the original and what c
+		 * optimize made of it */
+		double ref = x->costn < x->cost0 ? x->costn : x->cost0;
 		int gain = x->ok && x->cost1 < x->cost0,
-		    beats = x->ok && x->cost1 < 0.95 * x->costn, apply;
+		    beats = x->ok && x->cost1 < 0.95 * ref, apply;
 		if (!x->ok) {
 			if (!asked)
 				continue;

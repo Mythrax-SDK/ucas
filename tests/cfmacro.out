@@ -3,7 +3,7 @@ c optimize: 3 functions, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v
   steps (line 8): not lowered: a loop that may run more than 66 times
   main (line 18): not lowered: line 18: a parameter that is not an integer or a float (argv)
   main: architecture rewrite (not applied: the macro rewrite is cheaper): tabulate steps: a table of 99 values over x in [1, 99] (exact for every input)
-    proof: each rewrite as stated, the whole program validated on all 110 inputs of the contract; cost 29186.9 -> 1242.4 cycles per run
+    proof: each rewrite as stated, the whole program validated on all 110 inputs of the contract; cost 33583.3 -> 1442.7 cycles per run
     changed lines (not applied):
       static int ucas_orig_steps(unsigned x)
       /* ucas: steps as a table over the box its arguments were seen in (every entry its value, computed) */
@@ -23,7 +23,7 @@ c optimize: 3 functions, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v
       		return ucas_memo_steps[ucas_i];
       	return ucas_orig_steps(x);
   main (line 18): macro rewrite: 3 behaviours over 110 inputs; the behaviour chosen by a decision tree
-    proof: exhaustive over the contract (all 110 inputs run through both programs: translation validation); cost 29186.9 -> 302.4 cycles per run
+    proof: exhaustive over the contract (all 110 inputs run through both programs: translation validation); cost 33583.3 -> 648.9 cycles per run
     e.g. argc = 2, argv[1] = "0": log_event(1, "longest"); stdout "longest chain up to 1: 1 (0 steps)\n"; return 0
 optimised C:
   /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
@@ -87,7 +87,7 @@ optimised C:
 c optimize: 1 function, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v3
   steps (line 2): not lowered: a loop that may run more than 66 times
   steps (line 2): macro rewrite (a hint: not applied, the option macro applies it): 1 behaviour over 1000 inputs, 1 table
-    proof: exhaustive over the contract (all 1000 inputs run through both programs: translation validation); cost 1505.5 -> 7.0 cycles per run
+    proof: exhaustive over the contract (all 1000 inputs run through both programs: translation validation); cost 1725.2 -> 7.6 cycles per run
     e.g. x = 1: return 0
     code (not applied):
       static const unsigned char ucas0_t0[1000] = {
@@ -232,9 +232,9 @@ c optimize: 3 functions, 2 rewrites proved (0 exhaustive, 2 by SAT) for x86-64-v
       	}
       }
   main: architecture rewrite: stack: the malloc of 16 bytes at line 30 becomes a buffer of main (its objects never outlive it) (validated over the contract)
-    proof: each rewrite as stated, the whole program validated on all 2198 inputs of the contract; cost 172.3 -> 149.3 cycles per run (c optimize alone: 172.3)
+    proof: each rewrite as stated, the whole program validated on all 2198 inputs of the contract; cost 390.5 -> 367.5 cycles per run (c optimize alone: 390.5)
   main (line 28): macro rewrite (not applied: not cheaper): 4 behaviours over 2198 inputs; the behaviour chosen by a decision tree
-    proof: exhaustive over the contract (all 2198 inputs run through both programs: translation validation); cost 172.3 -> 226.5 cycles per run (c optimize alone: 172.3)
+    proof: exhaustive over the contract (all 2198 inputs run through both programs: translation validation); cost 390.5 -> 489.2 cycles per run (c optimize alone: 390.5)
     e.g. argc = 1, argv[1] = "aaa": stderr "usage: calc add|sub|mul\n"; return 2
     code (not applied):
       #ifndef UCAS_MACRO_HELPERS
@@ -276,8 +276,6 @@ c optimize: 3 functions, 2 rewrites proved (0 exhaustive, 2 by SAT) for x86-64-v
       	}
       }
 optimised C:
-  /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
-  #include <stdint.h>
   #include <stdio.h>
   #include <stdlib.h>
   #include <string.h>
@@ -297,7 +295,12 @@ optimised C:
   
   static int apply(enum cmd c, int a, int b)
   {
-  	return (int)((((((((uint32_t)((c)) != (uint32_t)(((uint32_t)0u)))) && (((uint32_t)((c)) != (uint32_t)(((uint32_t)1u)))))) && (((uint32_t)((c)) != (uint32_t)(((uint32_t)2u)))))) ? (int32_t)(((int32_t)0)) : (int32_t)(((((uint32_t)((c)) == (uint32_t)(((uint32_t)2u)))) ? (int32_t)(((int32_t)((uint32_t)((a)) * (uint32_t)((b))))) : (int32_t)(((((uint32_t)((c)) == (uint32_t)(((uint32_t)1u)))) ? (int32_t)(((int32_t)((uint32_t)((a)) - (uint32_t)((b))))) : (int32_t)(((int32_t)((uint32_t)((a)) + (uint32_t)((b))))))))));
+  	switch (c) {
+  	case CMD_ADD: return a + b;
+  	case CMD_SUB: return a - b;
+  	case CMD_MUL: return a * b;
+  	default: return 0;
+  	}
   }
   
   int main(int argc, char **argv)
@@ -316,9 +319,7 @@ optimised C:
   		return 1;
   	}
   	for (k = 0; k < 4; k++)
-  		{
-  		v[k] = (int)((((((((uint32_t)((c)) != (uint32_t)(((uint32_t)0u)))) && (((uint32_t)((c)) != (uint32_t)(((uint32_t)1u)))))) && (((uint32_t)((c)) != (uint32_t)(((uint32_t)2u)))))) ? (int32_t)(((int32_t)0)) : (int32_t)(((((uint32_t)((c)) == (uint32_t)(((uint32_t)2u)))) ? (int32_t)(((int32_t)((uint32_t)(((int32_t)3)) * (uint32_t)((k))))) : (int32_t)(((((uint32_t)((c)) == (uint32_t)(((uint32_t)1u)))) ? (int32_t)(((int32_t)((uint32_t)((k)) - (uint32_t)(((int32_t)3))))) : (int32_t)(((int32_t)((uint32_t)((k)) + (uint32_t)(((int32_t)3))))))))));
-  	}
+  		v[k] = apply(c, k, 3);
   	for (k = 0; k < 4; k++)
   		sum += v[k];
   	printf("%s: %d %d %d %d (sum %d)\n", argv[1], v[0], v[1], v[2], v[3], sum);
@@ -450,12 +451,36 @@ c optimize: 3 functions, 3 rewrites proved (1 exhaustive, 2 by SAT) for x86-64-v
     before: prec(t) > maxp
     after:  (int)((int32_t)(((int32_t)(((((((int32_t)(((int32_t)(((((int32_t)(((int32_t)(((uint32_t)((t)) == (uint32_t)(((uint32_t)0u)))))) != (int32_t)(((int32_t)0)))) || (((int32_t)(((int32_t)(((uint32_t)((t)) == (uint32_t)(((uint32_t)1u)))))) != (int32_t)(((int32_t)0)))))))) == (int32_t)(((int32_t)0)))) && (((int32_t)(((int32_t)(((((int32_t)(((int32_t)(((uint32_t)((t)) == (uint32_t)(((uint32_t)2u)))))) != (int32_t)(((int32_t)0)))) || (((int32_t)(((int32_t)(((uint32_t)((t)) == (uint32_t)(((uint32_t)3u)))))) != (int32_t)(((int32_t)0)))))))) == (int32_t)(((int32_t)0)))))) ? (int32_t)(((int32_t)0)) : (int32_t)(((((int32_t)(((int32_t)(((((int32_t)(((int32_t)(((uint32_t)((t)) == (uint32_t)(((uint32_t)0u)))))) != (int32_t)(((int32_t)0)))) || (((int32_t)(((int32_t)(((uint32_t)((t)) == (uint32_t)(((uint32_t)1u)))))) != (int32_t)(((int32_t)0)))))))) == (int32_t)(((int32_t)0)))) ? (int32_t)(((int32_t)2)) : (int32_t)(((int32_t)1)))))) > (int32_t)((maxp)))))
   main (line 31): not lowered: line 31: a parameter that is not an integer or a float (argv)
-trace: architecture: tabulate classify: a table of 18 values over c in [40, 57]: 290.8 -> 310.5 cycles per run
-trace: architecture: tabulate prec: a table of 4 values over t in [0, 3]: 290.8 -> 297.0 cycles per run
-trace: architecture: re-encode the enum of T_PLUS: 6 constants take the code classify makes them from, and classify rebuilt for the new codes: 290.8 -> 302.6 cycles per run
-trace: architecture: rebuild classify from its values over its parameters' whole types: 290.8 -> 306.0 cycles per run
-trace: architecture rewrites of main: no architecture rewrite pays
-trace: macro rewrite of main: 290.8 -> 523.9 cycles per run, c optimize alone 295.2: not shown
+trace: architecture: tabulate classify: a table of 18 values over c in [40, 57]: 517.6 -> 481.4 cycles per run
+trace: architecture: tabulate prec: a table of 4 values over t in [0, 3]: 517.6 -> 514.1 cycles per run
+trace: architecture: re-encode the enum of T_PLUS: 6 constants take the code classify makes them from, and classify rebuilt for the new codes: 517.6 -> 484.8 cycles per run
+trace: architecture: rebuild classify from its values over its parameters' whole types: 517.6 -> 484.8 cycles per run
+trace: architecture: tabulate prec: a table of 4 values over t in [0, 3]: 481.4 -> 477.9 cycles per run
+trace: architecture: rebuild classify from its values over its parameters' whole types: 481.4 -> 510.9 cycles per run
+trace: architecture: rebuild classify from its values over its parameters' whole types: 477.9 -> 507.4 cycles per run
+  main: architecture rewrite (a hint: not applied, the option macro applies it): tabulate classify: a table of 18 values over c in [40, 57] (exact for every input); tabulate prec: a table of 4 values over t in [0, 3] (exact for every input)
+    proof: each rewrite as stated, the whole program validated on all 6175 inputs of the contract; cost 517.6 -> 477.9 cycles per run (c optimize alone: 536.9)
+    changed lines (not applied):
+      static enum tok ucas_orig_classify(char c)
+      /* ucas: classify as a table over the box its arguments were seen in (every entry its value, computed) */
+      static const unsigned char ucas_memo_classify[18] = {
+      	4L, 5L, 2L, 0L, 7L, 1L, 7L, 3L, 6L, 6L, 6L, 6L,
+      	6L, 6L, 6L, 6L, 6L, 6L
+      };
+      	if ((unsigned long)((long)c - (40L)) <= 17UL) {
+      		unsigned long ucas_i = 0 + 1UL * (unsigned long)((long)c - (40L));
+      		return ucas_memo_classify[ucas_i];
+      	return ucas_orig_classify(c);
+      static int ucas_orig_prec(enum tok t)
+      /* ucas: prec as a table over the box its arguments were seen in (every entry its value, computed) */
+      static const unsigned char ucas_memo_prec[4] = {
+      	1L, 1L, 2L, 2L
+      };
+      	if ((unsigned long)((long)t - (0L)) <= 3UL) {
+      		unsigned long ucas_i = 0 + 1UL * (unsigned long)((long)t - (0L));
+      		return ucas_memo_prec[ucas_i];
+      	return ucas_orig_prec(t);
+trace: macro rewrite of main: 517.6 -> 1003.6 cycles per run, c optimize alone 536.9: not shown
 optimised C:
   /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
   #include <stdint.h>
@@ -531,78 +556,13 @@ c optimize: 2 functions, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v
   vowels (line 6): not lowered: line 6: a parameter that is not an integer or a float (s)
   main (line 15): not lowered: line 15: a parameter that is not an integer or a float (argv)
   main: architecture rewrite (a hint: not applied, the option macro applies it): stack: the malloc of 16 bytes at line 17 becomes a buffer of main (its objects never outlive it) (validated over the contract); hoist strlen(s) out of the loop at line 9 (it returned the same value all through each run of the loop) (validated over the contract)
-    proof: each rewrite as stated, the whole program validated on all 18278 inputs of the contract; cost 336.4 -> 291.2 cycles per run
+    proof: each rewrite as stated, the whole program validated on all 18278 inputs of the contract; cost 555.2 -> 498.2 cycles per run
     changed lines (not applied):
       	{ unsigned long ucas_h0 = strlen(s); for (k = 0; k < (int)ucas_h0; k++)
       			n++; }
       	union { long double ucas_a; void *ucas_p; unsigned char ucas_b[16]; } ucas_hs0;
       	char *copy = ((void *)ucas_hs0.ucas_b);	/* never checked, freed in this frame */
       	(void)0;
-  main (line 15): macro rewrite (a hint: not applied, the option macro applies it): 2 behaviours over 18278 inputs, 2 tables; the behaviour chosen by a table over the whole input
-    proof: exhaustive over the contract (all 18278 inputs run through both programs: translation validation); cost 336.4 -> 282.0 cycles per run
-    e.g. argc = 2, argv[1] = "a": stdout "a has 1 vowel\n"; return 0
-    code (not applied):
-      #ifndef UCAS_MACRO_HELPERS
-      #define UCAS_MACRO_HELPERS
-      static long ucas_m_slen(const char *s) { long n = 0; while (s[n]) n++; return n; }
-      static long ucas_m_sdec(const char *s) { long v = 0; int g = *s == '-'; s += g; while (*s) v = v * 10 + (*s++ - '0'); return g ? -v : v; }
-      static long ucas_m_sidx(const char *s, long lmin, long r, int clo)
-      {
-      	long n = ucas_m_slen(s), b = 0, p = 1, ix = 0, k;
-      	for (k = 0; k < n; k++) { if (k >= lmin) b += p; p *= r; }
-      	for (k = n - 1; k >= 0; k--) ix = ix * r + ((unsigned char)s[k] - clo);
-      	return b + ix;
-      }
-      static long ucas_m_streq(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
-      static long ucas_m_sch(const char *s, int k) { int j; for (j = 0; j < k; j++) if (!s[j]) return -1; return s[k] ? (unsigned char)s[k] : -1; }
-      #endif
-      static const unsigned char ucas0_t0[18278] = {
-      	0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1,
-      	1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0,
-      	0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0,
-      	0, 0, 0, 0, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1,
-      	1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1,
-      	1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1,
-      	1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1,
-      	0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1,
-      	1, 1, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0,
-      	1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1,
-      	0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1,
-      	0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1,
-      	1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1,
-      	0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1,
-      	1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0,
-      	0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0,
-      	0, 0, 0, 0, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1,
-      	1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1,
-      	1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1,
-      	1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1,
-      	0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1,
-      	1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1,
-      	0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1,
-      	0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1,
-      	0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0,
-      	0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0,
-      	0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1,
-      	1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 0, 1,
-      	1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1,
-      	1, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1,
-      	1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1,
-      	1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1,
-      	1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1,
-      	0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1,
-      	1, 1, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0,
-      	1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1,
-      	0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1,
-      	0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1,
-      	1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1,
-      	0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1,
-      	1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 0, 1,
-      	1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1,
-      	1, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1,
-      	1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1,
-      	1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-      ...
 optimised C:
   /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
   #include <stdio.h>
@@ -690,13 +650,13 @@ c optimize: 2 functions, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v
   roll (line 5): not lowered: line 7: a call of rand (not defined in this file)
   main (line 11): not lowered: line 11: a parameter that is not an integer or a float (argv)
   main: architecture rewrite (not applied: the macro rewrite is cheaper): stack: the malloc of 4 bytes at line 13 becomes a buffer of main (its objects never outlive it) (validated over the contract)
-    proof: each rewrite as stated, the whole program validated on all 3 inputs of the contract; cost 119.0 -> 79.5 cycles per run
+    proof: each rewrite as stated, the whole program validated on all 3 inputs of the contract; cost 182.2 -> 142.8 cycles per run
     changed lines (not applied):
       	union { long double ucas_a; void *ucas_p; unsigned char ucas_b[4]; } ucas_hs0;
       	int *p = ((void *)ucas_hs0.ucas_b);
       	(void)0;
   main (line 11): macro rewrite: 1 behaviour over 3 inputs
-    proof: exhaustive over the contract (all 3 inputs run through both programs: translation validation); cost 119.0 -> 70.0 cycles per run
+    proof: exhaustive over the contract (all 3 inputs run through both programs: translation validation); cost 182.2 -> 110.0 cycles per run
     e.g. argc = 1: stdout "1\n"; return 0
 optimised C:
   /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */

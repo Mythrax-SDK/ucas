@@ -108,6 +108,17 @@ them.
 6. **Price.**  The interpreter carries a cost meter built from the
    target's numbers (`cf_target`: ALU, multiply, divide, load, branch
    misses), with stdio modelled per call, per byte and per conversion.
+   Memory goes through a simulated L1 (32 KB, 8 ways) and L2 (1 MB, 16
+   ways) with 64-byte lines and LRU: an L1 hit costs the target's load,
+   an L2 hit 14 cycles, a miss 40, an L3 hit (typical figures: Drepper,
+   "What every programmer should know about memory", 2007; Hennessy and
+   Patterson, *Computer Architecture: A Quantitative Approach*, ch. 2).
+   Each conditional branch has a 2-bit saturating counter (Smith, ISCA
+   1981), and each switch remembers its last target; a wrong guess costs
+   the target's branch miss.  The state is cold at the start of each run
+   of `main` (a process of its own) and warm across the runs of any
+   other entry (a function called again and again), whose inputs are
+   then visited in a scrambled order.
    Each program is priced as its mean cycles per run over the domain:
    the original, the rewrite, and what `c optimize` makes of the
    original.
@@ -164,9 +175,8 @@ macro1 gave the same stdout, stderr and exit status.
 - Architecture rewrites without a domain (a library with no contract):
   only the ones proved for every input could run there, and they are
   not wired up yet.
-- The meter has no caches or branch predictor: a table is priced as one
-  load whatever its size, and a decision tree's branches at 5% of a
-  miss.
+- The meter has no instruction cache, no prefetcher and no
+  out-of-order overlap: its cycles are a sum.
 - More architecture rewrites: data structures indexed by an enum
   re-encoded with it, structure-of-arrays layouts (Radtke, Weinzierl,
   arXiv:2502.16517), narrowing fields to the ranges seen, string
@@ -227,6 +237,11 @@ macro1 gave the same stdout, stderr and exit status.
   analysis for Java", OOPSLA 1999.
 - P. Radtke, T. Weinzierl, compiler-guided AoS-to-SoA conversion,
   arXiv:2502.16517 (and arXiv:2405.12507). https://arxiv.org/abs/2502.16517
+- U. Drepper, "What every programmer should know about memory", 2007.
+  https://people.freebsd.org/~lstewart/articles/cpumemory.pdf
+- J. L. Hennessy, D. A. Patterson, *Computer Architecture: A
+  Quantitative Approach*, 6th ed., Morgan Kaufmann, 2017, ch. 2.
+- J. E. Smith, "A study of branch prediction strategies", ISCA 1981.
 - ISO/IEC 9899:2011, *Programming languages — C*: 3.4.3 (undefined
   behaviour), 5.1.2.2.3 (main's return), 7.4, 7.5, 7.21.6.1, 7.22,
   7.24.
