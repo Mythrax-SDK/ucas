@@ -186,10 +186,14 @@ ct_field(uint32_t name, uint32_t ty, uint32_t off)
 		c->fname = xrealloc(c->fname, c->fcap * sizeof *c->fname);
 		c->fty = xrealloc(c->fty, c->fcap * sizeof *c->fty);
 		c->foff = xrealloc(c->foff, c->fcap * sizeof *c->foff);
+		c->fbits = xrealloc(c->fbits, c->fcap);
+		c->fbit = xrealloc(c->fbit, c->fcap);
 	}
 	c->fname[c->nfl] = name;
 	c->fty[c->nfl] = ty;
 	c->foff[c->nfl] = off;
+	c->fbits[c->nfl] = 0;
+	c->fbit[c->nfl] = 0;
 	return c->nfl++;
 }
 
@@ -1885,6 +1889,7 @@ struct_spec(int kind)
 		uint32_t fst = CT.nfl, nf = 0, maxsz = 0;
 		/* fields are appended contiguously: collect then copy */
 		uint32_t fn[256], ft[256], fa[256], k;
+		int fw[256];	/* bit-field widths, -1 for a plain field */
 		while (!accept("}")) {
 			struct dspec d;
 			if (static_assert_decl())
@@ -1898,14 +1903,19 @@ struct_spec(int kind)
 					fty = d.ty;
 				else
 					fty = declarator(d.ty, &name, &nt, NULL, NULL);
-				if (accept(":")) {
-					(void)cond_expr();	/* a bit-field */
-					CT.complete[t] = 1;
-					fty = ct_basic(CT_INT) == fty ? fty : fty;
-					CT.variadic[t] = 2;	/* has bit-fields */
-				}
 				if (nf == 256)
 					perr("too many fields");
+				fw[nf] = -1;
+				if (accept(":")) {
+					int64_t w;
+					uint32_t e = cond_expr();	/* a bit-field */
+					if (!const_int(e, &w) || w < 0 ||
+					    !ct_is_int(fty) || w > 8 * (int64_t)CT.size[fty] ||
+					    (w == 0 && name))
+						perr("a bad bit-field width");
+					fw[nf] = (int)w;
+					CT.variadic[t] = 2;	/* has bit-fields */
+				}
 				fn[nf] = name;
 				ft[nf] = fty;
 				fa[nf] = d.align;
@@ -1915,23 +1925,59 @@ struct_spec(int kind)
 			expect(";");
 		}
 		fst = CT.nfl;
+		{
+		/* the System V x86-64 layout (as GCC and clang): a bit-field
+		 * goes in the unit of its type's alignment holding the current
+		 * bit unless it would cross that unit's end; :0 ends the unit;
+		 * named bit-fields align the struct, unnamed ones do not */
+		uint64_t bitpos = 0;
+		uint32_t nreal = 0;
 		for (k = 0; k < nf; k++) {
 			uint32_t sz = CT.size[ft[k]], al = CT.align[ft[k]];
 			if (al == 0)
 				al = 1;
 			if (fa[k] > al)
 				al = fa[k];
+			if (kind == CT_STRUCT && fw[k] >= 0) {
+				uint64_t u;
+				if (fw[k] == 0) {
+					bitpos = (bitpos + 8 * al - 1) / (8 * al) * (8 * al);
+					continue;
+				}
+				u = bitpos / (8 * al) * al;
+				if (bitpos - 8 * u + (uint64_t)fw[k] > 8 * (uint64_t)sz) {
+					bitpos = (bitpos + 8 * al - 1) / (8 * al) * (8 * al);
+					u = bitpos / 8;
+				}
+				if (fn[k]) {
+					uint32_t f = ct_field(fn[k], ft[k], (uint32_t)u);
+					CT.fbits[f] = (uint8_t)fw[k];
+					CT.fbit[f] = (uint8_t)(bitpos - 8 * u);
+					nreal++;
+					if (al > align)
+						align = al;
+				}
+				bitpos += (uint64_t)fw[k];
+				off = (uint32_t)((bitpos + 7) / 8);
+				continue;
+			}
 			if (kind == CT_STRUCT) {
+				off = (uint32_t)((bitpos + 7) / 8);
 				off = (off + al - 1) / al * al;
 				ct_field(fn[k], ft[k], off);
 				off += sz;
+				bitpos = (uint64_t)off * 8;
+				nreal++;
 			} else {
 				ct_field(fn[k], ft[k], 0);
 				if (sz > maxsz)
 					maxsz = sz;
+				nreal++;
 			}
 			if (al > align)
 				align = al;
+		}
+		nf = nreal;	/* unnamed bit-fields are not members */
 		}
 		if (kind == CT_UNION)
 			off = maxsz;

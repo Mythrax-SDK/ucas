@@ -1622,11 +1622,55 @@ addr(uint32_t n)
 }
 
 /* the value of an lvalue expression of type t at a */
+/* bit-fields: the unit of the field's type at a; the bits, as GCC and
+ * clang read them (a plain int bit-field is signed) */
+static int
+is_bf(uint32_t n)
+{
+	return (AM.kind[n] == CA_MEMBER || AM.kind[n] == CA_ARROW) &&
+	    CT.fbits && CT.fbits[AM.iv[n]];
+}
+
+static struct mv
+bf_load(uint64_t a, uint32_t f, uint32_t at)
+{
+	uint32_t t = ct_unqual(CT.fty[f]), w = CT.fbits[f], b = CT.fbit[f];
+	uint64_t u = 0, v;
+	uint8_t *p = mem_at(a, CT.size[t], 2, at);
+
+	memcpy(&u, p, CT.size[t]);
+	v = (u >> b) & (w >= 64 ? ~0ULL : (1ULL << w) - 1);
+	if (ct_is_signed(t) && w < 64 && ((v >> (w - 1)) & 1))
+		v |= ~((1ULL << w) - 1);
+	COST(2 * C_ALU);
+	return mvi(norm(v, t));
+}
+
+static void
+bf_store(uint64_t a, uint32_t f, struct mv v, uint32_t at)
+{
+	uint32_t t = ct_unqual(CT.fty[f]), w = CT.fbits[f], b = CT.fbit[f];
+	uint64_t u = 0, m = (w >= 64 ? ~0ULL : (1ULL << w) - 1) << b;
+	uint8_t *p = mem_at(a, CT.size[t], 2, at);
+
+	memcpy(&u, p, CT.size[t]);
+	u = (u & ~m) | ((v.u << b) & m);
+	p = mem_at(a, CT.size[t], 1, at);
+	memcpy(p, &u, CT.size[t]);
+	COST(4 * C_ALU);
+}
+
 static struct mv
 rvalue_at(uint64_t a, uint32_t n)
 {
 	uint32_t t = AM.ty[n];
 	int c = tcls(t);
+
+	if (is_bf(n)) {
+		if (mem_access(n))
+			MEMC(a, CT.size[ct_unqual(CT.fty[AM.iv[n]])]);
+		return bf_load(a, (uint32_t)AM.iv[n], n);
+	}
 
 	if (c == TC_AGG) {
 		if (CT.kind[t] == CT_ARRAY)
@@ -1682,7 +1726,12 @@ init_obj(uint64_t a, uint32_t ty, uint32_t in, uint32_t at)
 				if (AM.d[e])
 					mstop(RUN_REFUSE, at, "a designated initializer%s",
 					    "");
-				init_obj(a + CT.foff[f], CT.fty[f], e, at);
+				if (CT.fbits && CT.fbits[f]) {
+					struct mv v = eval(e);
+					bf_store(a + CT.foff[f], f, conv(v, M.dty[e],
+					    ct_unqual(CT.fty[f]), at), at);
+				} else
+					init_obj(a + CT.foff[f], CT.fty[f], e, at);
 			}
 			return;
 		}
@@ -1723,6 +1772,16 @@ incdec(uint32_t n)
 
 	if (mem_access(lv))
 		MEMC(a, CT.size[lt]);
+	if (is_bf(lv)) {
+		uint32_t f = (uint32_t)AM.iv[lv], it = ct_basic(CT_INT),
+		    rt = ct_usual(ct_promote(lt), it);
+		old = bf_load(a, f, n);
+		nw = conv(arith(inc ? '+' : '-', old, lt, mvi(1), it, rt, n), rt, lt,
+		    n);
+		bf_store(a, f, nw, n);
+		nw = bf_load(a, f, n);
+		return post ? old : nw;
+	}
 	old = mload(a, lt, n);
 	if (tcls(lt) == TC_PTR)
 		nw = mvi(ptr_add(old.u, (inc ? 1 : -1) * (int64_t)elem_size(lt), n));
@@ -1744,6 +1803,22 @@ assign(uint32_t n)
 	uint64_t a = addr(lv);
 	struct mv r, v;
 
+	if (is_bf(lv)) {
+		uint32_t f = (uint32_t)AM.iv[lv];
+		r = eval(rv);
+		if (mem_access(lv))
+			MEMC(a, CT.size[lt]);
+		if (op == '=')
+			v = conv(r, M.dty[rv], lt, n);
+		else {
+			struct mv old = bf_load(a, f, n);
+			uint32_t rt = op == CO_SHL || op == CO_SHR ? ct_promote(lt) :
+			    ct_usual(ct_promote(lt), M.dty[rv]);
+			v = conv(arith(op, old, lt, r, M.dty[rv], rt, n), rt, lt, n);
+		}
+		bf_store(a, f, v, n);
+		return bf_load(a, f, n);
+	}
 	if (op == '=') {
 		r = eval(rv);
 		if (mem_access(lv))
@@ -1808,6 +1883,9 @@ eval(uint32_t n)
 			return mvi(ADDR(func_obj((uint32_t)AM.iv[a]), 0));
 		if (AM.kind[a] == CA_DEREF)
 			return eval(AM.a[a]);
+		if (is_bf(a))
+			mstop(RUN_UB, n, "the address of a bit-field (C11 6.5.3.2p1)%s",
+			    "");
 		return mvi(addr(a));
 	}
 	case CA_PLUS:

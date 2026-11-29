@@ -311,6 +311,9 @@ struct cf_types {
 	/* fields and parameters */
 	uint32_t *fname, *fty, *foff;
 	uint32_t nfl, fcap;
+	/* added: bit-fields: the width (0: not one) and the first bit in
+	 * the storage unit of fty at foff (the System V x86-64 layout) */
+	uint8_t *fbits, *fbit;
 };
 extern struct cf_types CT;
 uint32_t ct_basic(int kind);
