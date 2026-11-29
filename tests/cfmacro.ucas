@@ -63,3 +63,10 @@ c optimize cfront/macro13.c nofile contract cfront/macro13.ucm trace macro
 # a sieve whose flags (1.2 MB) pass L2: the bit array still costs more at
 # this size (as measured: it pays from about 8 MB of flags)
 c optimize cfront/macro14.c nofile contract cfront/macro14.ucm trace macro
+#
+# a grid of states 0..3 and a histogram: two-bit packing proposed and
+# priced dearer (a dependent read-modify-write chain), not taken
+c optimize cfront/macro15.c nofile contract cfront/macro15.ucm trace macro
+# items walked by key and next, their name and stats read once: the cold
+# fields split off behind a pointer
+c optimize cfront/macro16.c nofile contract cfront/macro16.ucm trace macro

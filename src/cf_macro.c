@@ -518,6 +518,10 @@ static struct {
 	uint32_t frame, nframe;	/* the current frame's id, ids given */
 	uint32_t *chk;		/* per call node: the line its allocation's
 				 * result is checked at (an error expected) */
+	/* vector units: per for statement the lanes a compiler would run
+	 * it in (1: scalar), and the scale of the loop being run */
+	uint8_t *vlanes;
+	double vscale;
 } M;
 
 /* the trace table, over all runs */
@@ -1202,7 +1206,7 @@ var_obj(uint32_t s, uint32_t at)
 }
 
 /* the cost meter: the target's per-operation numbers (cf_target) */
-#define COST(x) (M.nocost ? 0 : (M.cost += (x)))
+#define COST(x) (M.nocost ? 0 : (M.cost += (x) * M.vscale))
 /* simple ALU work at a third of the target's number: a core issues
  * three or four of them a cycle (J. L. Hennessy, D. A. Patterson,
  * ch. 3); memory and branch misses keep their latencies */
@@ -1334,7 +1338,9 @@ mem_cost(uint64_t a, uint32_t n)
 	for (; l0 <= l1; l0++) {
 		int r = cache_line(l0);
 		UA.hits[r]++;
-		c += r == 0 ? M.t->c_load : r == 1 ? 14 : r == 2 ? 40 : 200;
+		/* a vector load serves its lanes' elements at once */
+		c += r == 0 ? M.t->c_load * M.vscale : r == 1 ? 14 : r == 2 ? 40 :
+		    200;
 	}
 	return c;
 }
@@ -1381,7 +1387,8 @@ switch_cost(uint32_t n, uint32_t target)
 	return c;
 }
 
-#define MEMC(a, n) COST(mem_cost((a), (n)))
+/* memory: not scaled (mem_cost scales the hits itself) */
+#define MEMC(a, n) (M.nocost ? 0 : (M.cost += mem_cost((a), (n))))
 
 /* memory reached through a pointer, an array or a global (locals are
  * registers) */
@@ -2205,19 +2212,29 @@ exec(uint32_t n)
 			if (!truth(AM.b[n]))
 				return S_NORM;
 		}
-	case CA_FOR:
+	case CA_FOR: {
+		double vs = M.vscale;
 		if (!M.seek && AM.a[n])
 			(void)exec(AM.a[n]);
+		if (M.vlanes && M.vlanes[n] > 1)
+			M.vscale = vs / M.vlanes[n];
 		for (;;) {
-			if (!M.seek && AM.b[n] && !truth(AM.b[n]))
+			if (!M.seek && AM.b[n] && !truth(AM.b[n])) {
+				M.vscale = vs;
 				return S_NORM;
-			if (!loop_body(AM.d[n], &r))
+			}
+			if (!loop_body(AM.d[n], &r)) {
+				M.vscale = vs;
 				return r;
-			if (M.seek)
+			}
+			if (M.seek) {
+				M.vscale = vs;
 				return S_NORM;
+			}
 			if (AM.c[n])
 				(void)eval(AM.c[n]);
 		}
+	}
 	case CA_RETURN:
 		if (M.seek)
 			return S_NORM;
@@ -3523,6 +3540,75 @@ alloc_checked(uint32_t call)
 	return 0;
 }
 
+/* the index is the loop's index plus a constant (a unit stride) */
+static int
+unit_stride(nid e, int islot)
+{
+	while (N.op[e] == O_CAST)
+		e = N.a[e];
+	if (N.op[e] == O_VAR)
+		return N.ki[e] == islot;
+	if (N.op[e] == O_ADD || N.op[e] == O_SUB) {
+		nid a = N.a[e], b = N.b[e];
+		while (N.op[a] == O_CAST)
+			a = N.a[a];
+		while (N.op[b] == O_CAST)
+			b = N.b[b] ? N.b[b] : N.a[b];
+		return (N.op[a] == O_VAR && N.ki[a] == islot && N.op[b] == O_CONST) ||
+		    (N.op[e] == O_ADD && N.op[b] == O_VAR && N.ki[b] == islot &&
+		    N.op[a] == O_CONST);
+	}
+	return 0;
+}
+
+/*
+ * The loops a compiler would vectorise: those cfront's own vectoriser
+ * takes (cf_extract_loop: counted, loads and stores in order, no calls,
+ * no early exits), with every access at a unit stride and no float
+ * reduction (not reassociated without -ffast-math); their lanes: the
+ * target's vector bytes (32 with AVX2, 16 with SSE2) over the widest
+ * element.  A model of the auto-vectoriser, not a proof of it.
+ */
+static void
+vector_loops(struct cf_unit *u)
+{
+	uint32_t n;
+	int vb = M.t && (M.t->feat & CF_F(CF_AVX2)) ? 32 : 16;
+	struct cf_loop *l = xmalloc(sizeof *l);
+	struct cf_iter *it = xmalloc(sizeof *it);
+
+	free(M.vlanes);
+	M.vlanes = xcalloc(AM.n + 1, 1);
+	for (n = 1; n < AM.n; n++) {
+		const char *why;
+		uint32_t fn;
+		int k, es = 1, ok = 1;
+		if (AM.kind[n] != CA_FOR || u->tk.file[AM.t0[n]] != 0)
+			continue;
+		for (fn = M.par[n]; fn && AM.kind[fn] != CA_FUNC; fn = M.par[fn])
+			;
+		if (!fn || !cf_extract_loop(u, fn, n, l, it, &why))
+			continue;
+		if (l->step != 1 || l->nload + l->nstore == 0)
+			continue;
+		for (k = 0; k < l->nload && ok; k++) {
+			ok = unit_stride(l->load[k].index, l->islot);
+			es = l->load[k].esize > es ? l->load[k].esize : es;
+		}
+		for (k = 0; k < l->nstore && ok; k++) {
+			ok = unit_stride(l->store[k].index, l->islot) &&
+			    !l->store[k].guard;
+			es = l->store[k].esize > es ? l->store[k].esize : es;
+		}
+		for (k = 0; k < l->nred && ok; k++)
+			ok = TYK(N.ty[l->rnext[k]]) != K_FLOAT;
+		if (ok && vb / es > 1)
+			M.vlanes[n] = (uint8_t)(vb / es > 64 ? 64 : vb / es);
+	}
+	free(l);
+	free(it);
+}
+
 static int
 prepare(struct cf_unit *u, const struct mc_contract *c, char *err,
     size_t en)
@@ -3625,6 +3711,7 @@ prepare(struct cf_unit *u, const struct mc_contract *c, char *err,
 		else if (!strcmp(nm, "stderr"))
 			M.sym_stderr = k;
 	}
+	vector_loops(u);
 	M.errno_read = 0;
 	for (n = 1; n < AM.n; n++) {
 		uint32_t p = M.par[n];
@@ -4005,6 +4092,7 @@ run_point(uint64_t p)
 	M.steps = 0;
 	M.maxsteps = M.c->steps;
 	M.cost = 0;
+	M.vscale = 1;
 	M.inpure = 0;
 	M.ev0 = EV.n;
 	M.status = RUN_OK;

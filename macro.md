@@ -130,7 +130,12 @@ are off.  The result is then tested, not proved.  It is shown, but only
    know about memory", 2007; Hennessy and Patterson, *Computer
    Architecture: A Quantitative Approach*, ch. 2).  Simple ALU work
    costs a third of the target's number (three or four issue a cycle),
-   and small static functions are inlined.  Calibrated on a sieve whose
+   and small static functions are inlined.  Loops a compiler would
+   vectorise run in its lanes: the loops cfront's own vectoriser takes
+   (`cf_extract_loop`), every access at a unit stride and no float
+   reduction, are priced at their ALU work and L1 hits over the lanes
+   (the target's vector bytes, 32 with AVX2, over the widest element),
+   their misses as they are.  Calibrated on a sieve whose
    flags are bytes or bits, against clang -O2 on this host (below).
    Each conditional branch has a 2-bit saturating counter (Smith, ISCA
    1981), and each switch remembers its last target; a wrong guess costs
@@ -175,7 +180,8 @@ question (Hawkins et al., PLDI 2011), asked here of finished C.
 | narrow | an integer array whose every use is `a[i]` gets the smallest type its values fit (the values seen stored; a const table's values in its object; statics start at zero). This is what bit-width analysis finds statically (Stephenson, Babb, Amarasinghe, PLDI 2000); here the ranges are the contract's | validated over the contract (outside it a narrowed value may wrap: the contract's semantics) |
 | soa | a global or local array of structures of scalar fields, used only as `a[i].f`, becomes one array per field (structure peeling; Radtke, Weinzierl, arXiv:2502.16517) | validated over the contract |
 | dispatch | a pure function of one string (and up to three integers), seen called with strings of lengths LMIN..LMAX over characters CLO..CHI (and integers in the ranges seen), becomes a dispatcher: inside that box (checked first) the function is rebuilt by the macro synthesis over every input of the box, as a decision tree over the string's characters and the program's literals; outside it the original runs | exhaustive over the box, the original outside: exact for every input |
-| bits | an array whose values are only ever 0 and 1 (a `bool` or a byte used as a flag) becomes a bit array, `ucas_bget`/`ucas_bset` in place of its reads and writes | validated over the contract |
+| pack | an integer array whose values (as seen) span fewer than 2^k, for k = 1, 2 or 4, is stored in k bits per element (`ucas_pgetK`/`ucas_psetK`, shifts and masks; a local's values biased by their minimum, a global's zero kept). Reads, writes, compound assignments and `++` are rewritten, nested ones inside | validated over the contract |
+| split | hot/cold splitting: when every object of a struct is an element of one global array (as the runs saw), the fields accessed less than 1/2, 1/4 or 1/8 as often as the hottest (one candidate per distinct cold set) move to a struct of their own behind a pointer, their storage a parallel array whose pointers `main` sets first (structure splitting: Chilimbi, Davidson, Larus, PLDI 1999; Hundt et al., CGO 2006) | validated over the contract |
 | struct fields | the struct's body is written anew from evidence: narrowed field types (bytes); bit-fields for the fields of small ranges, next to one another; the packing order (only when it shrinks the struct); the hottest fields first; fields by affinity (two fields accessed close together on one object, counted by the runs: Chilimbi, Davidson, Larus, PLDI 1999; Hundt, Mannarswamy, Chakrabarti, CGO 2006). Positional initializers are permuted with the order, and a field whose address is taken keeps its type | validated over the contract |
 
 None of the struct layouts is applied by rule.  A language that always
@@ -225,8 +231,11 @@ Sieve flags, bytes against bits (clang -O2, repeated to 6×10^8
 elements): 1.17 against 1.24 s at 1.2M flags, 1.75 against 1.47 s at
 8M, 3.83 against 1.55 s at 30M.  The bit array pays from a few MB, where
 the byte array leaves the caches.  The meter declines it at 1.2 MB
-(macro14: 20% dearer by the meter, 6% measured).  macro12's reorder: 2×10^8
-steps in 0.65/0.55 s as written, 0.42/0.42 s reordered.  Every
+(macro14: 20% dearer by the meter, 6% measured).  macro12: 2×10^8 steps in 0.57 s as written, 0.42 s reordered, 0.34 s
+split (the meter: 464138, 363427, 212248 cycles per run: the same
+order).  macro16's split: 0.72 against 0.34 s.  macro8 with the vector
+units: 389998 -> 44635 cycles per run (8.7×; measured 11×).  macro15's
+2-bit packing: 60% dearer by the meter, 6× slower measured.  Every
 candidate of macro11, macro12 and macro13 (40 of them: narrowed fields,
 bit-fields, orders, bit arrays, structure of arrays with an
 initializer, the dispatcher on a string and an integer) was compiled
@@ -239,12 +248,11 @@ with clang and run on every input of its contract: no difference.
   whose printed floats vary falls back to its architecture rewrites.
 - The meter has no instruction cache, no prefetcher and no out-of-order
   overlap: its cycles are a sum.
-- Bit-packing arrays of small integers other than 0/1 (two or four
-  bits per element); hot/cold splitting of a struct into two (the cold
-  fields behind a pointer); layouts of structs reached through
-  pointers to other files.
-- The meter has no vector units: clang's vectorisation of the
-  rewritten loops (macro8's 11×) is not predicted.
+- Hot/cold splitting of structs whose objects come from malloc (the
+  cold part would have to be allocated with them); layouts of structs
+  shared with other files.
+- The meter's vector model takes cfront's loop shape as the compiler's:
+  gathers, masked tails and shuffles are not priced.
 
 ## References
 

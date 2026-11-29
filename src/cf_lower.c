@@ -1988,6 +1988,7 @@ cf_extract_loop(struct cf_unit *u, uint32_t fn, uint32_t lp,
 
 	memset(l, 0, sizeof *l);
 	*why = NULL;
+	L.u = u;	/* strip_cast and the helpers below read L.u */
 	if (A->kind[lp] != CA_FOR) {
 		*why = "not a for loop";
 		return 0;
