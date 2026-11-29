@@ -2468,6 +2468,13 @@ lower, and otherwise listed as "derived, but not cheaper".
     cheapest u32 comes as well, for simplify, which writes 32-bit
     words.  find's closed form for one parameter ("packed table in one
     constant") takes the same layouts;
+  - of a small-range parameter and one of two values (a bool, or a
+    range of two), as a table of the first for each value of the
+    second, both in one layout, the constant picked by a select on the
+    second: a BC7 encoder's mode for its job, `j == 0 ? 6 : (opaque ?
+    0x23311 >> 4(j - 1) & 15 : 7)` for j in 0..5, is `(opaque ? 0x233116
+    : 0x777776) >> (j << 2) & 15`, 11.625 -> 7 under gt1030 (where the two
+    tables are one, the second is not read; tests/selecttable2.ucas);
   - as a multiply and a shift, `(x*M + A) >> s`: for each s, the offsets
     A that serve a multiplier M are an interval whose width is concave
     in M, so the least s with a pair is found exactly, and the

@@ -56,7 +56,7 @@ void idrw_maps(struct ivc *c, nid root, struct irw **out, int *cnt, int *cap);
  * read by a shift and a mask, in the layout the active model prices
  * lowest; 0 when none fits */
 struct idrw_lut {
-	uint64_t C;		/* the constant */
+	uint64_t C, C2;		/* the constant, and the second table's */
 	int64_t off;		/* added after the read: 0, or the least value */
 	int bw, W, direct;	/* bits an entry, bits of C, x not less lo */
 	float cost;		/* the read's price */
@@ -64,6 +64,10 @@ struct idrw_lut {
 };
 nid idrw_lut(const int64_t *v, int K, int64_t lo, nid x, ty_t t, int maxw,
     struct idrw_lut *L);
+/* nt tables (1 or 2) of K values, v[q*K + i]; the second's constant where
+ * sel holds */
+nid idrw_lut_n(const int64_t *v, int K, int nt, nid sel, int64_t lo, nid x,
+    ty_t t, int maxw, struct idrw_lut *L);
 /* irw_cands' maps of one small-range value alone (cfront's find) */
 int irw_map_cands(const struct func *f, nid root, struct irw **out);
 /* x / d for x in [0, n] as (x M) >> s in u32: s, or 0 when none serves */

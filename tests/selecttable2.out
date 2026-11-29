@@ -1,0 +1,71 @@
+> use gt1030
+cost model: gt1030
+> jm(j: u32 in 0..5, opaque: bool) = j == 0 ? 6 : (opaque ? (0x23311 >> ((j - 1)*4)) & 15 : 7)
+> cost jm
+cost of jm under gt1030: 11.625 (7 operations, shared subterms counted once)
+  iadd             1 x 1     = 1
+  logic            1 x 1     = 1
+  shift            2 x 2     = 4
+  cmp              1 x 2.375 = 2.375
+  select           2 x 1.625 = 3.25
+  ?: on opaque  (arms cost 6 and 0)
+      select: +1.625   uniform branch: +6.25   divergent branch: +20.625
+      expected branch: +20.625   (P(true) = 0.5 over all 2 points; 32 independent lanes split with probability 1 - p^32 - (1 - p)^32 = 1)
+      -> select (condition varies per invocation; mark parameters 'uniform' if it does not)
+  ?: on j == 0  (arms cost 0 and 7.625)
+      select: +1.625   uniform branch: +6.25   divergent branch: +20.625
+      expected branch: +20.5829   (P(true) = 0.1667 over all 6 points; 32 independent lanes split with probability 1 - p^32 - (1 - p)^32 = 0.9971)
+      -> select (condition varies per invocation; mark parameters 'uniform' if it does not)
+  estimate with the best form per ?: : 11.625
+> find jm 1
+find jm: 12 points, computing in u32, costs from gt1030
+  rewrites the model prices lower (each derived, with what it holds under):
+  cost 7   (opaque ? 2306326 : 7829366) >> (j << 2) & 15 the map j == 0 ? 6 : opaque ? 0x23311 >> 4(j - 1) & 15 : 7 of j and opaque as two tables in one constant each, opaque picking one (6 entries of 4 bits) (derived; checked on every point)
+      holds where j in [0, 5] (its range), opaque in {0, 1}
+      j == 0 ? 6 : opaque ? 0x23311 >> 4(j - 1) & 15 : 7 at opaque = 0, j = 0..5: [6, 7, 7, 7, 7, 7]
+      j == 0 ? 6 : opaque ? 0x23311 >> 4(j - 1) & 15 : 7 at opaque = 1, j = 0..5: [6, 1, 1, 3, 3, 2] (evaluated at each of the 12)
+      bits [4*i, 4*i + 4) of 0x777776 hold the first, of 0x233116 the second; the select on opaque picks the constant, the shift by that many bits times j and the mask read it
+      the read costs 6.625 under gt1030, the other layouts: 4-bit entries less the least value 7.625, 3-bit entries less the least value 8.625, 3-bit entries 7.625
+  a table under gt1030 (the function at every point of its domain; cost 11.625 as written):
+  cost 9.875 [6, 7, 7, 7, 7, 7, 6, 1, 1, 3, 3, 2][j + 6u32(opaque)]
+           12 entries of u32 (48 bytes of constant data), one for each point of j in 0..5, opaque in 0..1; entry k is the function at the point with index k = j + 6u32(opaque), all 12 evaluated
+           priced as gt1030's load, a cache-resident access: the table has to stay in cache for that
+           checked on every point of the domain
+           the entries are exact as BC4_UNORM blocks, rows of 4: 8 bytes against 48 as u32 (texenc; a read returns k/255; a compressed read has no price of its own, so what is priced stays as it is)
+  nothing new up to cost 5 (term bank full)
+  [searched every term up to cost 5: 1398101 distinct columns, bank full; 'more' continues]
+> jr(j: u32 in 0..3, s: u32 in 4..5) = s == 4 ? (j == 1 ? 3 : 9) : (j == 2 ? 5 : 1)
+> find jr 1
+  note: the result is int: searching in u32
+find jr: 8 points, computing in u32, costs from gt1030
+  rewrites the model prices lower (each derived, with what it holds under):
+  cost 9   int((s != 4 ? 5393 : 39225) >> (j << 2) & 15) the map s == 4 ? j == 1 ? 3 : 9 : j == 2 ? 5 : 1 of j and s as two tables in one constant each, s picking one (4 entries of 4 bits) (derived; checked on every point)
+      holds where j in [0, 3] (its range), s in {4, 5}
+      s == 4 ? j == 1 ? 3 : 9 : j == 2 ? 5 : 1 at s = 4, j = 0..3: [9, 3, 9, 9]
+      s == 4 ? j == 1 ? 3 : 9 : j == 2 ? 5 : 1 at s = 5, j = 0..3: [1, 1, 5, 1] (evaluated at each of the 8)
+      bits [4*i, 4*i + 4) of 0x9939 hold the first, of 0x1511 the second; the select on s != 4 picks the constant, the shift by that many bits times j and the mask read it
+      the read costs 9 under gt1030, the other layouts: 4-bit entries less the least value 10
+  nothing new up to cost 5 (term bank full)
+  [searched every term up to cost 5: 2097152 distinct columns, bank full; 'more' continues]
+> same(j: u32 in 0..7, s: bool) = s ? (j == 3 ? 2 : 6) : (j != 3 ? 6 : 2)
+> find same 1
+  note: the result is int: searching in u32
+find same: 16 points, computing in u32, costs from gt1030
+  dropping operations of same (cost 10 as written; each checked on the whole domain):
+  cost 4   j == 3 ? 2 : 6                           drops the ?: on s (it always takes the first arm) (exhaustive)
+  cost 4   j != 3 ? 6 : 2                           drops the ?: on s (it always takes the second arm) (exhaustive)
+  rewrites the model prices lower (each derived, with what it holds under):
+  cost 5   int(0x66662666 >> (j << 2) & 15)         the map s ? j == 3 ? 2 : 6 : j != 3 ? 6 : 2 of j and s as a table of j in one constant, s not read (8 entries of 4 bits) (derived; checked on every point)
+      holds where j in [0, 7] (its range), s in {0, 1}
+      s ? j == 3 ? 2 : 6 : j != 3 ? 6 : 2 at s = 0, j = 0..7: [6, 6, 6, 2, 6, 6, 6, 6]
+      s ? j == 3 ? 2 : 6 : j != 3 ? 6 : 2 at s = 1, j = 0..7: [6, 6, 6, 2, 6, 6, 6, 6] (evaluated at each of the 16)
+      bits [4*i, 4*i + 4) of 0x66662666 hold them
+      the read costs 5 under gt1030, the other layouts: 4-bit entries less the least value 6, 3-bit entries less the least value 7, 3-bit entries 6
+  cost 3   ((j | j + 5) & 5) + 1                    exact
+  [searched every term up to cost 4: 582533 distinct columns; 'more' continues]
+> three(j: u32 in 0..7, s: u32 in 0..2) = s == 0 ? (j == 3 ? 2 : 6) : (j == 5 ? 1 : 4)
+> find three 1
+  note: the result is int: searching in u32
+find three: 24 points, computing in u32, costs from gt1030
+  nothing new up to cost 4 (term bank full)
+  [searched every term up to cost 4: 699050 distinct columns, bank full; 'more' continues]
