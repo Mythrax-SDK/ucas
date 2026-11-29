@@ -3779,6 +3779,17 @@ vector_loops(struct cf_unit *u)
 		}
 		for (k = 0; k < l->nred && ok; k++)
 			ok = TYK(N.ty[l->rnext[k]]) != K_FLOAT;
+		if (getenv("UCAS_VEC")) {
+			fprintf(stderr, "vec: line %u: %s, %d loads %d stores, classes",
+			    u->tk.line[AM.t0[n]], ok ? "vectorised" : "scalar", l->nload,
+			    l->nstore);
+			for (k = 0; k < l->nload + l->nstore; k++) {
+				uint32_t node = k >= l->nload ? it->store[k - l->nload].node :
+				    it->load[k].node;
+				fprintf(stderr, " %d", node < AM.n ? acc_cls[node] : -1);
+			}
+			fprintf(stderr, "\n");
+		}
 		if (ok && vb / es > 1) {
 			M.vlanes[n] = (uint8_t)(vb / es > 64 ? 64 : vb / es);
 			for (k = 0; k < l->nload + l->nstore; k++) {

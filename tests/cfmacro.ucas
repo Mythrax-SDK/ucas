@@ -73,3 +73,5 @@ c optimize cfront/macro16.c nofile contract cfront/macro16.ucm trace macro
 # a list of nodes from malloc walked by key and next: the cold fields
 # split off, allocated from a pool with each malloc of the node
 c optimize cfront/macro17.c nofile contract cfront/macro17.ucm trace macro
+# the vector model's shapes: a gather, a stride of 4, a unit stride
+c optimize cfront/macro18.c nofile contract cfront/macro18.ucm trace

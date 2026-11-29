@@ -2386,3 +2386,207 @@ optimised C:
   	}
   }
   
+> c optimize cfront/macro18.c nofile contract cfront/macro18.ucm trace
+  trace:   find: 1 forms
+  trace: main round 0: 19 candidates, cost 3.0
+  trace:   the value is a constant (cost 0.0): differs on a sample
+  trace:   the value is i (cost 0.0): differs on a sample
+  trace:   i != 0 (cost 1.2): differs on a sample
+  trace:   popcount(i) (cost 1.5): differs on a sample
+  trace:   clz(i) (cost 1.5): differs on a sample
+  trace:   ctz(i) (cost 1.5): differs on a sample
+  trace:   abs(i) (cost 2.0): differs on a sample
+  trace:   bit length of i (width - clz) (cost 2.5): differs on a sample
+  trace:   floor(log2(i)) (width - 1 - clz) (cost 2.5): differs on a sample
+  trace:   parity of i (cost 2.5): differs on a sample
+  trace:   i & -i (lowest set bit) (cost 2.5): differs on a sample
+  trace:   i & (i - 1) (clear the lowest set bit) (cost 2.5): differs on a sample
+  trace:   find: affine fit (cost 7.0): not cheaper than 3.0
+  trace:   find: 0 forms
+  trace: main round 0: 20 candidates, cost 4.5
+  trace:   the value is a constant (cost 0.0): differs on a sample
+  trace:   the value is i (cost 0.0): differs on a sample
+  trace:   i != 0 (cost 1.2): differs on a sample
+  trace:   popcount(i) (cost 1.5): differs on a sample
+  trace:   clz(i) (cost 1.5): differs on a sample
+  trace:   ctz(i) (cost 1.5): differs on a sample
+  trace:   abs(i) (cost 2.0): differs on a sample
+  trace:   bit length of i (width - clz) (cost 2.5): differs on a sample
+  trace:   floor(log2(i)) (width - 1 - clz) (cost 2.5): differs on a sample
+  trace:   parity of i (cost 2.5): differs on a sample
+  trace:   i & -i (lowest set bit) (cost 2.5): differs on a sample
+  trace:   i & (i - 1) (clear the lowest set bit) (cost 2.5): differs on a sample
+  trace:   popcount(i), 0 at 0 (cost 4.0): differs on a sample
+  trace:   clz(i), 0 at 0 (cost 4.0): differs on a sample
+  trace:   ctz(i), 0 at 0 (cost 4.0): differs on a sample
+  trace:   find: 8 forms
+  trace: main round 0: 25 candidates, cost 0.0
+  trace:   find: exact (cost 2.0): not cheaper than 0.0
+  trace:   find: exact (cost 2.0): not cheaper than 0.0
+  trace:   find: exact (cost 2.0): not cheaper than 0.0
+  trace:   find: exact (cost 3.0): not cheaper than 0.0
+  trace:   find: exact (cost 3.0): not cheaper than 0.0
+  trace:   find: andn (cost 3.0): not cheaper than 0.0
+  trace:   find: andn (cost 4.0): not cheaper than 0.0
+  trace:   find: 1 forms
+  trace: main round 0: 19 candidates, cost 3.0
+  trace:   the value is a constant (cost 0.0): differs on a sample
+  trace:   the value is i (cost 0.0): differs on a sample
+  trace:   i != 0 (cost 1.2): differs on a sample
+  trace:   popcount(i) (cost 1.5): differs on a sample
+  trace:   clz(i) (cost 1.5): differs on a sample
+  trace:   ctz(i) (cost 1.5): differs on a sample
+  trace:   abs(i) (cost 2.0): differs on a sample
+  trace:   bit length of i (width - clz) (cost 2.5): differs on a sample
+  trace:   floor(log2(i)) (width - 1 - clz) (cost 2.5): differs on a sample
+  trace:   parity of i (cost 2.5): differs on a sample
+  trace:   i & -i (lowest set bit) (cost 2.5): differs on a sample
+  trace:   i & (i - 1) (clear the lowest set bit) (cost 2.5): differs on a sample
+  trace:   find: affine fit (cost 7.0): not cheaper than 3.0
+  trace:   find: 0 forms
+  trace: main round 0: 19 candidates, cost 4.2
+  trace:   the value is a constant (cost 0.0): differs on a sample
+  trace:   the value is i (cost 0.2): differs on a sample
+  trace:   popcount(i) (cost 1.2): differs on a sample
+  trace:   clz(i) (cost 1.2): differs on a sample
+  trace:   ctz(i) (cost 1.2): differs on a sample
+  trace:   i != 0 (cost 1.2): differs on a sample
+  trace:   bit length of i (width - clz) (cost 2.2): differs on a sample
+  trace:   floor(log2(i)) (width - 1 - clz) (cost 2.2): differs on a sample
+  trace:   parity of i (cost 2.2): differs on a sample
+  trace:   i & -i (lowest set bit) (cost 2.2): differs on a sample
+  trace:   i & (i - 1) (clear the lowest set bit) (cost 2.2): differs on a sample
+  trace:   abs(i) (cost 2.2): differs on a sample
+  trace:   popcount(i), 0 at 0 (cost 3.8): differs on a sample
+  trace:   clz(i), 0 at 0 (cost 3.8): differs on a sample
+  trace:   ctz(i), 0 at 0 (cost 3.8): differs on a sample
+  trace:   find: 2 forms
+  trace: main round 0: 19 candidates, cost 1.0
+  trace:   the value is a constant (cost 0.0): differs on a sample
+  trace:   the value is tab[i] (cost 0.0): differs on a sample
+  trace:   find: affine fit (cost 4.0): not cheaper than 1.0
+c optimize: 1 function, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v3
+  main (line 7): not lowered: line 7: a parameter that is not an integer or a float (argv)
+  main (line 11): not vectorised: a store at an index other than i + c
+  main (line 16): not vectorised: a gather other than 32-bit elements in 256/512-bit vectors
+  main (line 18): not vectorised: a gather other than 32-bit elements in 256/512-bit vectors
+  main (line 20): proposed, not applied: 256-bit vectors, 8 lanes of 32 bits (avx avx2); 8 lanes proved (8 equal DAGs, 0 exhaustive, 0 SAT); proof: lanes (each lane of each store proved equal to the scalar body); clang -O2 vectorises such loops itself: 'bench' measures against it, 'vectorize' applies
+    code (not applied):
+      {
+      	i = 0;
+      #if defined(__AVX__) && defined(__AVX2__)
+      	{
+      	for (; i < (n) && (unsigned)((unsigned)(n) - (unsigned)i) >= 32; i += 32) {
+      	    {
+      		const int32_t cf_i = i + 0;
+      		__m256i cf_v0 = _mm256_loadu_si256((const void *)((tab) + cf_i));
+      		__m256i cf_v1 = _mm256_set1_epi32((int32_t)(1LL));
+      		__m256i cf_v2 = _mm256_add_epi32(cf_v0, cf_v1);
+      		_mm256_storeu_si256((void *)((out) + cf_i), cf_v2);
+      	    }
+      	    {
+      		const int32_t cf_i = i + 8;
+      		__m256i cf_v0 = _mm256_loadu_si256((const void *)((tab) + cf_i));
+      		__m256i cf_v1 = _mm256_set1_epi32((int32_t)(1LL));
+      		__m256i cf_v2 = _mm256_add_epi32(cf_v0, cf_v1);
+      		_mm256_storeu_si256((void *)((out) + cf_i), cf_v2);
+      	    }
+      	    {
+      		const int32_t cf_i = i + 16;
+      		__m256i cf_v0 = _mm256_loadu_si256((const void *)((tab) + cf_i));
+      		__m256i cf_v1 = _mm256_set1_epi32((int32_t)(1LL));
+      		__m256i cf_v2 = _mm256_add_epi32(cf_v0, cf_v1);
+      		_mm256_storeu_si256((void *)((out) + cf_i), cf_v2);
+      	    }
+      	    {
+      		const int32_t cf_i = i + 24;
+      		__m256i cf_v0 = _mm256_loadu_si256((const void *)((tab) + cf_i));
+      		__m256i cf_v1 = _mm256_set1_epi32((int32_t)(1LL));
+      		__m256i cf_v2 = _mm256_add_epi32(cf_v0, cf_v1);
+      		_mm256_storeu_si256((void *)((out) + cf_i), cf_v2);
+      	    }
+      	}
+      	for (; i < (n) && (unsigned)((unsigned)(n) - (unsigned)i) >= 8; i += 8) {
+      	    {
+      		const int32_t cf_i = i + 0;
+      		__m256i cf_v0 = _mm256_loadu_si256((const void *)((tab) + cf_i));
+      		__m256i cf_v1 = _mm256_set1_epi32((int32_t)(1LL));
+      		__m256i cf_v2 = _mm256_add_epi32(cf_v0, cf_v1);
+      		_mm256_storeu_si256((void *)((out) + cf_i), cf_v2);
+      	    }
+      	}
+      	}
+      #endif
+      	for (; i < (n); i += 1) {
+      		const int32_t cf_ld0 = (tab)[(long)((int64_t)((i)))];
+      		(out)[(long)((int64_t)((i)))] = (int)((int32_t)((uint32_t)((cf_ld0)) + (uint32_t)(((int32_t)1))));
+      	}
+      }
+trace: architecture rewrites of main: no architecture rewrite pays
+  main (line 7): macro rewrite (a hint: not applied, the option macro applies it): 4 behaviours over 9 inputs; the behaviour chosen by a decision tree
+    proof: exhaustive over the contract (all 9 inputs run through both programs: translation validation); cost 237967.4 -> 699.0 cycles per run
+    e.g. argc = 2, argv[1] = "1": stdout "5731208 79800 2794\n"; return 0
+    code (not applied):
+      #ifndef UCAS_MACRO_HELPERS
+      #define UCAS_MACRO_HELPERS
+      static long ucas_m_slen(const char *s) { long n = 0; while (s[n]) n++; return n; }
+      static long ucas_m_sdec(const char *s) { long v = 0; int g = *s == '-'; s += g; while (*s) v = v * 10 + (*s++ - '0'); return g ? -v : v; }
+      static long ucas_m_sidx(const char *s, long lmin, long r, int clo)
+      {
+      	long n = ucas_m_slen(s), b = 0, p = 1, ix = 0, k;
+      	for (k = 0; k < n; k++) { if (k >= lmin) b += p; p *= r; }
+      	for (k = n - 1; k >= 0; k--) ix = ix * r + ((unsigned char)s[k] - clo);
+      	return b + ix;
+      }
+      static long ucas_m_streq(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
+      static long ucas_m_sch(const char *s, int k) { int j; for (j = 0; j < k; j++) if (!s[j]) return -1; return s[k] ? (unsigned char)s[k] : -1; }
+      #endif
+      int main(int argc, char **argv)
+      {
+      	/* ucas macro rewrite: 9 inputs, 4 behaviours; see the report */
+      	long ucas_f2 = (argc > 1 ? ucas_m_sdec(argv[1]) : 1L);
+      	switch ((int)(ucas_f2 < 3L ? 0L : (ucas_f2 < 6L ? (ucas_f2 + -2L) : (ucas_f2 < 7L ? 1L : ucas_f2 < 9L ? 0L : 1L)))) {
+      	case 0: {
+      	printf("%ld%s%ld %ld %ld\n", (ucas_f2 < 2L ? 573L : ucas_f2 < 7L ? 1149L : ucas_f2 < 8L ? 40184L : 45L), argv[1], (ucas_f2 < 2L ? 208L : ucas_f2 < 7L ? 880L : ucas_f2 < 8L ? 60L : 99840L), (ucas_f2 < 2L ? 79800L : ucas_f2 < 7L ? 319600L : ucas_f2 < 8L ? 3918600L : 5118400L), (2800L * ucas_f2 + -6L));
+      	return (int)0L;
+      	}
+      	case 1: {
+      	printf("%ld %ld %ld%s%ld\n", (ucas_f2 < 6L ? 17227672L : ucas_f2 < 9L ? 34442800L : 51616712L), (ucas_f2 < 6L ? 719400L : ucas_f2 < 9L ? 2878800L : 6478200L), (ucas_f2 < 6L ? 8L : ucas_f2 < 9L ? 1L : 251L), argv[1], (ucas_f2 < 6L ? 94L : ucas_f2 < 9L ? 794L : 4L));
+      	return (int)0L;
+      	}
+      	case 2: {
+      	fputs("22992928 1279200 11194\n", stdout);
+      	return (int)0L;
+      	}
+      	default: {
+      	fputs("28731304 1999000 13994\n", stdout);
+      	return (int)0L;
+      	}
+      	}
+      }
+optimised C:
+  /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
+  #include <stdio.h>
+  #include <stdlib.h>
+  
+  /* three loops for the vector model: a gather, a stride of 4, a unit stride */
+  static int tab[4096], idx[4096], rec[4 * 4096], out[4096];
+  
+  int main(int argc, char **argv)
+  {
+  	int n = atoi(argv[1]) * 400, i;
+  	long g = 0, st = 0;
+  	for (i = 0; i < 4096; i++) {
+  		tab[i] = i * 7;
+  		idx[i] = (i * 2654435761u) % 4096;
+  		rec[4 * i] = i;
+  	}
+  	for (i = 0; i < n; i++)
+  		g += tab[idx[i]];
+  	for (i = 0; i < n; i++)
+  		st += rec[4 * i];
+  	for (i = 0; i < n; i++)
+  		out[i] = tab[i] + 1;
+  	printf("%ld %ld %d\n", g, st, out[n - 1]);
+  	return 0;
+  }
