@@ -1338,42 +1338,71 @@ prop_narrow(const char *src, int k, struct arch_cand *cd)
 	return 1;
 }
 
-/* ---- bits: an array of 0s and 1s as a bit array ---- */
+/* ---- pack: an array of small integers in 1, 2 or 4 bits each ---- */
 
-static const char mc_bits[] =
-    "#ifndef UCAS_MACRO_BITS\n#define UCAS_MACRO_BITS\n"
-    "static int ucas_bget(const unsigned char *b, long i)\n"
-    "{\n\treturn (b[i >> 3] >> (i & 7)) & 1;\n}\n"
-    "static int ucas_bset(unsigned char *b, long i, long v)\n{\n"
-    "\tif (v)\n\t\tb[i >> 3] |= (unsigned char)(1u << (i & 7));\n"
-    "\telse\n\t\tb[i >> 3] &= (unsigned char)~(1u << (i & 7));\n"
-    "\treturn v != 0;\n}\n#endif\n";
+/* the helpers for k bits per element: shifts and masks only */
+static void
+pack_helpers(struct sbuf *o, int k)
+{
+	int ls = k == 1 ? 3 : k == 2 ? 2 : 1, lk = k == 1 ? 0 : k == 2 ? 1 : 2;
+	unsigned m = (1u << k) - 1, im = (8u / (unsigned)k) - 1;
+
+	sb_printf(o, "#ifndef UCAS_MACRO_PACK%d\n#define UCAS_MACRO_PACK%d\n", k, k);
+	sb_printf(o, "static long ucas_pget%d(const unsigned char *b, long i, long lo)"
+	    "\n{\n\treturn (long)((b[i >> %d] >> (((int)i & %u) << %d)) & %uu) + lo;"
+	    "\n}\n", k, ls, im, lk, m);
+	sb_printf(o, "static long ucas_pset%d(unsigned char *b, long i, long lo, "
+	    "long v)\n{\n\tint sh = ((int)i & %u) << %d;\n"
+	    "\tb[i >> %d] = (unsigned char)((b[i >> %d] & ~(%uu << sh)) | "
+	    "((((unsigned)(v - lo)) & %uu) << sh));\n\treturn v;\n}\n#endif\n",
+	    k, im, lk, ls, ls, m, m);
+}
 
 /* the reads and writes of the array: nested ones rewritten inside */
 struct bedit {
 	uint32_t from, to, i0, i1, r0, r1;	/* the access, its index, rhs */
-	int write;
+	int write;	/* 0 read, 1 =, 2 op=, 3 ++, 4 -- */
+	char op[4];
 };
 static struct bedit BE[512];
-static int nbe;
+static int nbe, be_k;
+static int64_t be_lo;
 static const char *be_name, *be_src;
 
 static void be_text(struct sbuf *o, uint32_t from, uint32_t to, int skip);
 
 static void
+be_get(struct sbuf *o, int k)
+{
+	sb_printf(o, "ucas_pget%d(%s, (long)(", be_k, be_name);
+	be_text(o, BE[k].i0, BE[k].i1, k);
+	sb_printf(o, "), %lldL)", (long long)be_lo);
+}
+
+static void
 be_render(struct sbuf *o, int k)
 {
-	if (BE[k].write) {
-		sb_printf(o, "ucas_bset(%s, (long)(", be_name);
-		be_text(o, BE[k].i0, BE[k].i1, k);
-		sb_puts(o, "), (long)(");
-		be_text(o, BE[k].r0, BE[k].r1, k);
-		sb_puts(o, "))");
-	} else {
-		sb_printf(o, "ucas_bget(%s, (long)(", be_name);
-		be_text(o, BE[k].i0, BE[k].i1, k);
-		sb_puts(o, "))");
+	if (BE[k].write == 0) {
+		be_get(o, k);
+		return;
 	}
+	sb_printf(o, "ucas_pset%d(%s, (long)(", be_k, be_name);
+	be_text(o, BE[k].i0, BE[k].i1, k);
+	sb_printf(o, "), %lldL, ", (long long)be_lo);
+	if (BE[k].write == 1) {
+		sb_puts(o, "(long)(");
+		be_text(o, BE[k].r0, BE[k].r1, k);
+		sb_puts(o, ")");
+	} else if (BE[k].write == 2) {
+		be_get(o, k);
+		sb_printf(o, " %s (long)(", BE[k].op);
+		be_text(o, BE[k].r0, BE[k].r1, k);
+		sb_puts(o, ")");
+	} else {
+		be_get(o, k);
+		sb_puts(o, BE[k].write == 3 ? " + 1" : " - 1");
+	}
+	sb_puts(o, ")");
 }
 
 /* [from, to) of the source, the outermost accesses inside rewritten */
@@ -1399,21 +1428,68 @@ be_text(struct sbuf *o, uint32_t from, uint32_t to, int skip)
 	}
 }
 
+/* n's subtree has an assignment, an increment or a call */
+static int
+has_effects(uint32_t n)
+{
+	uint32_t m, p;
+
+	for (m = 1; m < AM.n; m++) {
+		int k = AM.kind[m];
+		if (k != CA_ASSIGN && k != CA_CALL && k != CA_POSTINC &&
+		    k != CA_POSTDEC && k != CA_PREINC && k != CA_PREDEC)
+			continue;
+		for (p = m; p && p != n; p = M.par[p])
+			;
+		if (p == n)
+			return 1;
+	}
+	return 0;
+}
+
+static const char *
+op_text(int op)
+{
+	switch (op) {
+	case '+': return "+";
+	case '-': return "-";
+	case '*': return "*";
+	case '/': return "/";
+	case '%': return "%";
+	case '&': return "&";
+	case '|': return "|";
+	case '^': return "^";
+	case CO_SHL: return "<<";
+	case CO_SHR: return ">>";
+	}
+	return NULL;
+}
+
 static int
 prop_bits(const char *src, int k, struct arch_cand *cd)
 {
 	uint32_t s = OB.asym[k], ty = SM.ty[s], et, n, d = SM.decl[s], at, a0,
 	    dummy, nt, f0, f1;
 	struct sbuf o = {0}, w = {0};
-	int64_t cnt;
-	int q;
+	int64_t cnt, lo = OB.amin[k], hi = OB.amax[k];
+	int bk;
 
 	if (CT.kind[ty] != CT_ARRAY || (cnt = CT.count[ty]) < 64 ||
-	    OB.amin[k] < 0 || OB.amax[k] > 1 || is_const_ty(ty))
+	    is_const_ty(ty))
 		return 0;
 	et = CT.base[ty];
 	if (tcls(et) != TC_INT || CT.kind[et] == CT_ENUM || !indexed_only(s) ||
 	    AM.a[d])
+		return 0;
+	/* statics start as zero, so zero must stay their code (no bias) */
+	if (SM.kind[s] == CS_GLOBAL) {
+		if (lo < 0)
+			return 0;
+		lo = 0;
+	}
+	for (bk = 1; bk <= 4 && (uint64_t)(hi - lo) >= (1ULL << bk); bk *= 2)
+		;
+	if (bk > 4 || bk >= 8 * (int)CT.size[et])
 		return 0;
 	nbe = 0;
 	for (n = 1; n < AM.n; n++) {
@@ -1424,27 +1500,41 @@ prop_bits(const char *src, int k, struct arch_cand *cd)
 		g = M.par[p];
 		if (nbe == 512 || !cf_span(M.u, AM.b[p], &i0, &i1))
 			return 0;
+		BE[nbe].write = 0;
 		if (AM.kind[g] == CA_ASSIGN && AM.a[g] == p) {
-			if (AM.iv[g] != '=' || !cf_span(M.u, g, &x0, &x1) ||
+			if (!cf_span(M.u, g, &x0, &x1) ||
 			    !cf_span(M.u, AM.b[g], &BE[nbe].r0, &BE[nbe].r1))
 				return 0;
-			BE[nbe].write = 1;
+			if (AM.iv[g] == '=')
+				BE[nbe].write = 1;
+			else {
+				const char *ot = op_text((int)AM.iv[g]);
+				if (!ot || has_effects(AM.b[p]))
+					return 0;
+				snprintf(BE[nbe].op, sizeof BE[nbe].op, "%s", ot);
+				BE[nbe].write = 2;
+			}
+		} else if (AM.kind[g] == CA_PREINC || AM.kind[g] == CA_PREDEC ||
+		    ((AM.kind[g] == CA_POSTINC || AM.kind[g] == CA_POSTDEC) &&
+		    (AM.kind[M.par[g]] == CA_EXPR || (AM.kind[M.par[g]] == CA_FOR &&
+		    AM.c[M.par[g]] == g)))) {
+			/* ++ (a post one only where its value is not used) */
+			if (has_effects(AM.b[p]) || !cf_span(M.u, g, &x0, &x1))
+				return 0;
+			BE[nbe].write = AM.kind[g] == CA_PREINC ||
+			    AM.kind[g] == CA_POSTINC ? 3 : 4;
 		} else if (AM.kind[g] == CA_POSTINC || AM.kind[g] == CA_POSTDEC ||
-		    AM.kind[g] == CA_PREINC || AM.kind[g] == CA_PREDEC ||
 		    AM.kind[g] == CA_ADDR) {
 			return 0;
-		} else {
-			if (!cf_span(M.u, p, &x0, &x1))
-				return 0;
-			BE[nbe].write = 0;
-		}
+		} else if (!cf_span(M.u, p, &x0, &x1))
+			return 0;
 		BE[nbe].from = x0;
 		BE[nbe].to = x1;
 		BE[nbe].i0 = i0;
 		BE[nbe].i1 = i1;
 		nbe++;
 	}
-	/* the declaration: unsigned char NAME[(N + 7) / 8], storage kept */
+	/* the declaration: unsigned char NAME[bytes], storage kept */
 	for (nt = AM.t0[d]; nt <= AM.t1[d]; nt++)
 		if (M.u->tk.kind[nt] == CK_ID && M.u->tk.sym[nt] == SM.name[s])
 			break;
@@ -1458,36 +1548,34 @@ prop_bits(const char *src, int k, struct arch_cand *cd)
 		    !memcmp(x, "volatile", 8)))
 			sb_printf(&w, "%.*s ", (int)l, x);
 	}
+	be_k = bk;
+	be_lo = lo;
 	/* the helpers at file scope: before the declaration, or before
 	 * the function it is in */
 	{
 		uint32_t fn = enclosing_fn(d), h0 = f0, dm;
+		long long bytes = (cnt * bk + 7) / 8;
 		if (fn && !cf_span(M.u, fn, &h0, &dm))
 			return 0;
 		be_src = src;
 		be_name = sym_str(SM.name[s]);
 		sb_puts(&o, "");
 		sb_printf(&o, "%.*s", (int)h0, src);
-		sb_puts(&o, mc_bits);
-		if (fn) {
+		pack_helpers(&o, bk);
+		if (fn)
 			be_text(&o, h0, f0, -1);
-			sb_printf(&o, "%sunsigned char %s[%lld];", w.p ? w.p : "", be_name,
-			    (long long)((cnt + 7) / 8));
-			be_text(&o, f1, (uint32_t)strlen(src), -1);
-		} else {
-			sb_printf(&o, "%sunsigned char %s[%lld];", w.p ? w.p : "", be_name,
-			    (long long)((cnt + 7) / 8));
-			be_text(&o, f1, (uint32_t)strlen(src), -1);
-		}
+		sb_printf(&o, "%sunsigned char %s[%lld];", w.p ? w.p : "", be_name,
+		    bytes);
+		be_text(&o, f1, (uint32_t)strlen(src), -1);
+		free(w.p);
+		cd->src = o.p;
+		cd->kind = 13;
+		cd->proved_all = 0;
+		snprintf(cd->what, sizeof cd->what, "pack: %s (%lld elements of %u "
+		    "bytes, values in [%lld, %lld]) in %d bit%s each, %lld bytes",
+		    be_name, (long long)cnt, CT.size[et], (long long)lo,
+		    (long long)hi, bk, bk == 1 ? "" : "s", bytes);
 	}
-	(void)q;
-	free(w.p);
-	cd->src = o.p;
-	cd->kind = 13;
-	cd->proved_all = 0;
-	snprintf(cd->what, sizeof cd->what, "bits: %s (%lld elements of %u "
-	    "bytes, only 0 and 1 stored) as a bit array of %lld bytes",
-	    be_name, (long long)cnt, CT.size[et], (long long)((cnt + 7) / 8));
 	return 1;
 }
 
