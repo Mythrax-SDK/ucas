@@ -219,6 +219,36 @@ The macro rewrite and the architecture rewrites of an entry are
 alternatives: `macro` applies the cheaper one.  `trace` lists every
 proposal with its price, or with why it failed validation.
 
+## Unswitching
+
+A loop that decides, at every iteration, on a variable it never changes
+is copied once for each value it decides on, inside a switch on the
+variable, with the value in place of the variable in its copy; the loop
+as it was is the default.  It is how an interpreter that runs one
+operation over a column of values gets the operation's own code in its
+inner loop: ucas's evaluator calls `scalar_int(op, ...)` for every point
+of a column, and after unswitching each copy calls it with a constant,
+which the compiler inlines and folds to the one case.  This is partial
+evaluation of the loop on each value of its selector (Futamura 1971;
+Jones, Gomard, Sestoft 1993), at the granularity of one loop.
+
+A variable is a selector of a loop when the loop switches on it, or
+passes it to a function of the file that switches on its parameter or
+compares it with a constant; its values are the cases of those switches
+and the constants it is compared with (`==`, `!=`, and 0 where it is read
+as a truth value).  The loop is unswitched on the selector with the most
+values, up to 48, while its copies stay under 30000 tokens.  The proof is
+structural, for every input: the selector is a parameter, or a local
+declared before the loop with an initializer in a function with no
+`goto`; the loop never assigns it, increments it or takes its address,
+and its address is taken nowhere in the function, so in the copy for a
+value it equals that value at every read (C99 6.8.4.2), and every other
+value takes the original loop.  A loop with a label, a case of a switch
+outside it, or a static local is not copied.  The constant is cast to the
+selector's type, so every expression keeps its type.  It runs with
+`macro`, since it trades code size for speed; `trace` says why a loop
+over the size bound is kept.
+
 ## Measured
 
 On tests/cfront/macro3.c (`steps`, the Collatz step count, for x in

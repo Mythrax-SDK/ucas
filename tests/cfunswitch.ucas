@@ -1,0 +1,7 @@
+# cfront: unswitching, with macro (macro.md, "Unswitching").  A loop that
+# decides at every iteration on a variable it never changes is copied for
+# each value, inside a switch on it.  The kernels are in
+# tests/cfront/unswitch.c.
+c optimize cfront/unswitch.c nofile macro
+# without macro the loops stay as they are
+c optimize cfront/unswitch.c nofile
