@@ -135,7 +135,17 @@ are off.  The result is then tested, not proved.  It is shown, but only
    (`cf_extract_loop`), every access at a unit stride and no float
    reduction, are priced at their ALU work and L1 hits over the lanes
    (the target's vector bytes, 32 with AVX2, over the widest element),
-   their misses as they are.  Calibrated on a sieve whose
+   their misses as they are.  A strided access (stride 2 to 8: the
+   fields of interleaved records) moves its stride's data per element
+   and pays shuffles; a gather (an index that is not affine in the
+   loop's) is an access per element; a scatter store vectorises only
+   with AVX-512.  The iterations short of a full vector run as scalars,
+   and a vector loop pays a setup.  Addresses are laid out as a process
+   has them: statics apart; the heap in jemalloc's size classes
+   (FreeBSD's malloc: no header, four classes per doubling; J. Evans,
+   "A scalable concurrent malloc(3) implementation for FreeBSD", BSDCan
+   2006), objects of a class next to one another; locals on a stack
+   that returning frames give back.  Calibrated on a sieve whose
    flags are bytes or bits, against clang -O2 on this host (below).
    Each conditional branch has a 2-bit saturating counter (Smith, ISCA
    1981), and each switch remembers its last target; a wrong guess costs
@@ -181,7 +191,7 @@ question (Hawkins et al., PLDI 2011), asked here of finished C.
 | soa | a global or local array of structures of scalar fields, used only as `a[i].f`, becomes one array per field (structure peeling; Radtke, Weinzierl, arXiv:2502.16517) | validated over the contract |
 | dispatch | a pure function of one string (and up to three integers), seen called with strings of lengths LMIN..LMAX over characters CLO..CHI (and integers in the ranges seen), becomes a dispatcher: inside that box (checked first) the function is rebuilt by the macro synthesis over every input of the box, as a decision tree over the string's characters and the program's literals; outside it the original runs | exhaustive over the box, the original outside: exact for every input |
 | pack | an integer array whose values (as seen) span fewer than 2^k, for k = 1, 2 or 4, is stored in k bits per element (`ucas_pgetK`/`ucas_psetK`, shifts and masks; a local's values biased by their minimum, a global's zero kept). Reads, writes, compound assignments and `++` are rewritten, nested ones inside | validated over the contract |
-| split | hot/cold splitting: when every object of a struct is an element of one global array (as the runs saw), the fields accessed less than 1/2, 1/4 or 1/8 as often as the hottest (one candidate per distinct cold set) move to a struct of their own behind a pointer, their storage a parallel array whose pointers `main` sets first (structure splitting: Chilimbi, Davidson, Larus, PLDI 1999; Hundt et al., CGO 2006) | validated over the contract |
+| split | hot/cold splitting: the fields accessed less than 1/2, 1/4 or 1/8 as often as the hottest (one candidate per distinct cold set) move to a struct of their own behind a pointer (structure splitting: Chilimbi, Davidson, Larus, PLDI 1999; Hundt et al., CGO 2006). When every object of the struct is an element of one global array, the cold parts are a parallel array whose pointers `main` sets first. When every object comes from malloc or calloc sites (never resized), each such call becomes `ucas_split_alloc_TAG`, which allocates the hot block (sized by the program's own `sizeof`, which shrinks) and takes the cold part from a pool of 256-element chunks, recycled through a free list, so cold parts stay away from hot ones; arrays get a cold block of their own.  The frees of those objects become `ucas_split_free_TAG` | validated over the contract |
 | struct fields | the struct's body is written anew from evidence: narrowed field types (bytes); bit-fields for the fields of small ranges, next to one another; the packing order (only when it shrinks the struct); the hottest fields first; fields by affinity (two fields accessed close together on one object, counted by the runs: Chilimbi, Davidson, Larus, PLDI 1999; Hundt, Mannarswamy, Chakrabarti, CGO 2006). Positional initializers are permuted with the order, and a field whose address is taken keeps its type | validated over the contract |
 
 None of the struct layouts is applied by rule.  A language that always
@@ -235,7 +245,12 @@ the byte array leaves the caches.  The meter declines it at 1.2 MB
 split (the meter: 464138, 363427, 212248 cycles per run: the same
 order).  macro16's split: 0.72 against 0.34 s.  macro8 with the vector
 units: 389998 -> 44635 cycles per run (8.7×; measured 11×).  macro15's
-2-bit packing: 60% dearer by the meter, 6× slower measured.  Every
+2-bit packing: 60% dearer by the meter, 6× slower measured.  macro17
+(1024 malloc'd nodes walked by key and next): split 0.21 s against 0.49
+s as written over 2×10^5 passes, 0.17 against 0.29 s at the contract's
+scale (the program repeated); the meter at 36 passes: 924672 split,
+1088190 reordered, 1179600 as written.  Reordering measured slower than
+the original there (0.38 s), which the meter does not see.  Every
 candidate of macro11, macro12 and macro13 (40 of them: narrowed fields,
 bit-fields, orders, bit arrays, structure of arrays with an
 initializer, the dispatcher on a string and an integer) was compiled
@@ -248,11 +263,10 @@ with clang and run on every input of its contract: no difference.
   whose printed floats vary falls back to its architecture rewrites.
 - The meter has no instruction cache, no prefetcher and no out-of-order
   overlap: its cycles are a sum.
-- Hot/cold splitting of structs whose objects come from malloc (the
-  cold part would have to be allocated with them); layouts of structs
-  shared with other files.
-- The meter's vector model takes cfront's loop shape as the compiler's:
-  gathers, masked tails and shuffles are not priced.
+- Layouts of structs shared with other files; splitting structs whose
+  objects are both global and from malloc.
+- The meter misses some hardware effects: on macro17 reordering is
+  slower than the original on this host, the meter prices it cheaper.
 
 ## References
 
@@ -319,6 +333,8 @@ with clang and run on every input of its contract: no difference.
 - R. Hundt, S. Mannarswamy, D. Chakrabarti, "Practical structure layout
   optimization and advice", CGO 2006.
 - A. J. Smith, "Cache memories", ACM Computing Surveys 14(3), 1982.
+- J. Evans, "A scalable concurrent malloc(3) implementation for
+  FreeBSD", BSDCan 2006.
 - System V Application Binary Interface, AMD64 Architecture Processor
   Supplement, 3.1.2 (bit-fields).
 - M. Stephenson, J. Babb, S. Amarasinghe, "Bitwidth analysis with

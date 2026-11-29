@@ -397,6 +397,9 @@ struct mobj {
 	char what[48];		/* opaque: what it is */
 	uint32_t site;		/* MO_HEAP: its allocation site + 1 (OB) */
 	uint32_t frame;		/* the frame it was allocated in */
+	uint64_t va;		/* its address for the caches: statics, the
+				 * heap (malloc's header between objects) and
+				 * a stack that frames reuse, apart */
 };
 
 /*
@@ -446,6 +449,7 @@ static struct mc_ob {
 	uint32_t aff[256][256];
 	uint32_t fobj[256];	/* the global whose object it was in + 1 */
 	uint8_t fmixed[256];	/* in other objects too (or not a global) */
+	uint64_t fsites[256];	/* the malloc sites of its heap objects */
 	uint64_t rbase[8];
 	int rslot[8], rpos;
 	/* arrays: the range of the integers stored in each */
@@ -516,12 +520,17 @@ static struct {
 	uint32_t nstatic_o, nstatic_gt;
 	size_t nstatic_h;
 	uint32_t frame, nframe;	/* the current frame's id, ids given */
+	uint64_t vstatic, vheap, vstack, vstatic0;
+	uint64_t vslab[48];
 	uint32_t *chk;		/* per call node: the line its allocation's
 				 * result is checked at (an error expected) */
 	/* vector units: per for statement the lanes a compiler would run
 	 * it in (1: scalar), and the scale of the loop being run */
 	uint8_t *vlanes;
 	double vscale;
+	/* per access node of such a loop: 1 unit stride, 2..8 a strided
+	 * (interleaved) access, 255 a gather or scatter */
+	uint8_t *vacc;
 } M;
 
 /* the trace table, over all runs */
@@ -830,6 +839,8 @@ obj_new(uint32_t size, int kind)
 	M.o[i].off = (uint32_t)M.nh;
 	M.o[i].size = size;
 	M.o[i].kind = (uint8_t)kind;
+	M.o[i].va = M.vstatic;
+	M.vstatic += (size + 15) & ~(uint64_t)15;
 	memset(M.heap + M.nh, 0, need);
 	memset(M.ini + M.nh, 0, need);
 	M.nh += need;
@@ -1184,6 +1195,9 @@ local_obj(uint32_t s)
 			return M.lobj[k - 1];
 	ob = obj_new(CT.size[SM.ty[s]], MO_VAR);
 	M.o[ob].sym = s;
+	M.vstatic -= (CT.size[SM.ty[s]] + 15) & ~(uint64_t)15;
+	M.o[ob].va = M.vstack;
+	M.vstack += (CT.size[SM.ty[s]] + 7) & ~(uint64_t)7;
 	if (M.nl == M.lcap) {
 		M.lcap = newcap(M.lcap, M.nl + 1);
 		M.lsym = xrealloc(M.lsym, M.lcap * sizeof *M.lsym);
@@ -1332,7 +1346,7 @@ mem_cost(uint64_t a, uint32_t n)
 
 	if (ob == 0 || ob >= M.no)
 		return 0;
-	lin = (uint64_t)M.o[ob].off + AOFF(a);
+	lin = M.o[ob].va + AOFF(a);
 	l0 = lin / 64;
 	l1 = (lin + (n ? n : 1) - 1) / 64;
 	for (; l0 <= l1; l0++) {
@@ -1389,6 +1403,34 @@ switch_cost(uint32_t n, uint32_t target)
 
 /* memory: not scaled (mem_cost scales the hits itself) */
 #define MEMC(a, n) (M.nocost ? 0 : (M.cost += mem_cost((a), (n))))
+
+/* an access of node in a vectorised loop: a strided one moves its
+ * stride's data per element and is shuffled; a gather or scatter is
+ * an access per element (a few cycles each, no vector saving) */
+static void
+vmem(uint32_t node, uint64_t a, uint32_t size)
+{
+	uint8_t c = M.vscale < 1 && M.vacc && node < AM.n ? M.vacc[node] : 0;
+
+	if (M.nocost)
+		return;
+	if (c >= 2 && c <= 8) {
+		double vs = M.vscale;
+		M.vscale = vs * c > 1 ? 1 : vs * c;
+		M.cost += mem_cost(a, size);
+		M.vscale = vs;
+		COST(C_ALU * c);	/* the shuffles */
+		return;
+	}
+	if (c == 255) {
+		double vs = M.vscale;
+		M.vscale = 1;
+		M.cost += mem_cost(a, size) + 1;	/* a lane of vpgather */
+		M.vscale = vs;
+		return;
+	}
+	M.cost += mem_cost(a, size);
+}
 
 /* memory reached through a pointer, an array or a global (locals are
  * registers) */
@@ -1718,7 +1760,10 @@ ob_field(uint64_t a, uint32_t f, int store, int isint, int64_t v)
 		if (ob && ob < M.no && M.o[ob].kind == MO_VAR &&
 		    SM.kind[M.o[ob].sym] == CS_GLOBAL && M.gobj[M.o[ob].sym] == ob)
 			sy = M.o[ob].sym + 1;
-		if (!sy)
+		if (!sy && ob && ob < M.no && M.o[ob].kind == MO_HEAP &&
+		    M.o[ob].site && M.o[ob].site <= 64)
+			OB.fsites[k] |= 1ULL << (M.o[ob].site - 1);
+		else if (!sy)
 			OB.fmixed[k] = 1;
 		else if (!OB.fobj[k])
 			OB.fobj[k] = sy;
@@ -1808,7 +1853,7 @@ rvalue_at(uint64_t a, uint32_t n)
 	if (c == TC_FUNC)
 		return mvi(a);
 	if (mem_access(n))
-		MEMC(a, CT.size[t]);
+		vmem(n, a, CT.size[t]);
 	return mload(a, t, n);
 }
 
@@ -1908,7 +1953,7 @@ incdec(uint32_t n)
 	struct mv old, nw;
 
 	if (mem_access(lv))
-		MEMC(a, CT.size[lt]);
+		vmem(lv, a, CT.size[lt]);
 	if (is_bf(lv)) {
 		uint32_t f = (uint32_t)AM.iv[lv], it = ct_basic(CT_INT),
 		    rt = ct_usual(ct_promote(lt), it);
@@ -1964,7 +2009,7 @@ assign(uint32_t n)
 	if (op == '=') {
 		r = eval(rv);
 		if (mem_access(lv))
-			MEMC(a, CT.size[lt]);
+			vmem(lv, a, CT.size[lt]);
 		store_to(a, lt, r, M.dty[rv], n);
 		if (OB.on && (AM.kind[lv] == CA_MEMBER || AM.kind[lv] == CA_ARROW))
 			ob_field(a, (uint32_t)AM.iv[lv], 1, tcls(lt) == TC_INT,
@@ -1976,7 +2021,7 @@ assign(uint32_t n)
 		struct mv old;
 		r = eval(rv);
 		if (mem_access(lv))
-			MEMC(a, CT.size[lt]), MEMC(a, CT.size[lt]);
+			vmem(lv, a, CT.size[lt]), vmem(lv, a, CT.size[lt]);
 		old = mload(a, lt, n);
 		if (tcls(lt) == TC_PTR)
 			rt = lt;
@@ -2213,16 +2258,28 @@ exec(uint32_t n)
 				return S_NORM;
 		}
 	case CA_FOR: {
-		double vs = M.vscale;
+		double vs = M.vscale, c0 = M.cost;
+		long iters = 0;
+		int lanes = M.vlanes ? M.vlanes[n] : 0;
 		if (!M.seek && AM.a[n])
 			(void)exec(AM.a[n]);
-		if (M.vlanes && M.vlanes[n] > 1)
-			M.vscale = vs / M.vlanes[n];
+		if (lanes > 1) {
+			M.vscale = vs / lanes;
+			COST(10 * lanes);	/* the setup and the reduction's end */
+			c0 = M.cost;		/* the iterations' cost from here */
+		}
 		for (;;) {
 			if (!M.seek && AM.b[n] && !truth(AM.b[n])) {
+				/* the last iterations, short of a vector, run as
+				 * scalars */
+				if (lanes > 1 && iters > 0 && !M.nocost) {
+					double per = (M.cost - c0) / iters;
+					M.cost += per * (double)(iters % lanes) * (lanes - 1);
+				}
 				M.vscale = vs;
 				return S_NORM;
 			}
+			iters++;
 			if (!loop_body(AM.d[n], &r)) {
 				M.vscale = vs;
 				return r;
@@ -2740,6 +2797,42 @@ hole(uint32_t n, uint32_t s, const struct mc_fn *f, struct mv *av,
 	return mvi(0);
 }
 
+/*
+ * a heap object's address: the next slot of its size class, classes as
+ * jemalloc (FreeBSD's malloc) has them: no header, four classes in each
+ * doubling past 16 bytes (J. Evans, "A scalable concurrent malloc(3)
+ * implementation for FreeBSD", BSDCan 2006); objects of one class are
+ * laid out one after another, as in a slab
+ */
+static uint64_t
+size_class(uint64_t n)
+{
+	uint64_t k = 16, step;
+
+	if (n <= 8)
+		return 8;
+	if (n <= 16)
+		return 16;
+	while (k * 2 < n)
+		k *= 2;
+	step = k / 4;
+	return (n + step - 1) / step * step;
+}
+
+static void
+heap_va(uint32_t ob, uint64_t sz)
+{
+	uint64_t c = size_class(sz);
+	int b = 0;
+
+	M.vstatic -= (sz + 15) & ~(uint64_t)15;
+	while (b < 47 && (1ULL << b) < c)
+		b++;
+	/* a slab per class: regions 2^30 apart */
+	M.o[ob].va = M.vheap + ((uint64_t)b << 30) + M.vslab[b];
+	M.vslab[b] += c;
+}
+
 static void
 ob_alloc(uint32_t ob, uint32_t n, uint64_t sz, int isc)
 {
@@ -2946,6 +3039,7 @@ builtin(uint32_t n, const char *name, struct mv *av, uint32_t *at_, int na)
 			mstop(RUN_REFUSE, n, "%s of %llu bytes", name,
 			    (unsigned long long)sz);
 		ob = obj_new((uint32_t)sz, MO_HEAP);
+		heap_va(ob, sz);
 		ob_alloc(ob, n, sz, name[0] == 'c');
 		if (name[0] == 'c')
 			memset(M.ini + M.o[ob].off, 1, (size_t)sz);
@@ -2961,6 +3055,7 @@ builtin(uint32_t n, const char *name, struct mv *av, uint32_t *at_, int na)
 			mstop(RUN_REFUSE, n, "realloc of %llu bytes",
 			    (unsigned long long)sz);
 		ob = obj_new((uint32_t)sz, MO_HEAP);
+		heap_va(ob, sz);
 		ob_alloc(ob, n, sz, 0);
 		if (M.o[ob].site)
 			OB.resized[M.o[ob].site - 1] = 1;
@@ -3253,6 +3348,7 @@ call_defined(uint32_t s, uint32_t fn, struct mv *av, uint32_t *at_, int na,
 	uint32_t np = AM.d[fn], k, save_fbase = M.fbase, save_fn = cur_fn,
 	    save_seek = M.seek;
 	uint32_t rt = CT.base[SM.ty[s]], save_frame, no_entry;
+	uint64_t save_vstack;
 	int pure_enter = 0, r, pushed = 0;
 	struct mv ret;
 
@@ -3270,6 +3366,7 @@ call_defined(uint32_t s, uint32_t fn, struct mv *av, uint32_t *at_, int na,
 		snprintf(M.purefn, sizeof M.purefn, "%s", sym_str(SM.name[s]));
 	}
 	M.fbase = M.nl;
+	save_vstack = M.vstack;
 	save_frame = M.frame;
 	M.frame = ++M.nframe;
 	no_entry = M.no;
@@ -3404,6 +3501,7 @@ call_defined(uint32_t s, uint32_t fn, struct mv *av, uint32_t *at_, int na,
 				OB.outlives[M.o[k].site - 1] = 1;
 	if (pushed)
 		OB.nstk--;
+	M.vstack = save_vstack;
 	M.frame = save_frame;
 	M.nl = M.fbase;
 	M.fbase = save_fbase;
@@ -3534,9 +3632,75 @@ alloc_checked(uint32_t call)
 		v = (uint32_t)AM.iv[p];
 	if (v == NOTOK)
 		return 0;
-	for (k = 1; k < AM.n; k++)
-		if (AM.kind[k] == CA_ID && (uint32_t)AM.iv[k] == v && tested(k))
-			return M.u->tk.line[AM.t0[k]];
+	/* the next statement of the block that mentions v: a test of it
+	 * there is a check of this allocation (a later reuse of v, as a
+	 * loop's cursor, is not) */
+	{
+		uint32_t st = p, blk, j, m;
+		while (st && M.par[st] && AM.kind[M.par[st]] != CA_BLOCK)
+			st = M.par[st];
+		blk = M.par[st];
+		if (!blk || AM.kind[blk] != CA_BLOCK)
+			return 0;
+		for (j = 0; j < AM.b[blk] && AM.lst[AM.a[blk] + j] != st; j++)
+			;
+		for (j++; j < AM.b[blk]; j++) {
+			uint32_t s2 = AM.lst[AM.a[blk] + j];
+			int mention = 0, test = 0;
+			for (m = 1; m < AM.n; m++) {
+				uint32_t q;
+				if (AM.kind[m] != CA_ID || (uint32_t)AM.iv[m] != v)
+					continue;
+				for (q = m; q && q != s2; q = M.par[q])
+					;
+				if (q != s2)
+					continue;
+				mention = 1;
+				if (tested(m))
+					test = (int)M.u->tk.line[AM.t0[m]];
+			}
+			if (mention)
+				return (uint32_t)test;
+		}
+	}
+	(void)k;
+	return 0;
+}
+
+/* the stride of an index in the loop's index: c*i + d, i*c, i<<k; 0
+ * when it is not of that shape (a gather) */
+static int64_t
+index_stride(nid e, int islot)
+{
+	int64_t m = 0;
+
+	while (N.op[e] == O_CAST)
+		e = N.a[e];
+	if ((N.op[e] == O_ADD || N.op[e] == O_SUB) && N.op[N.b[e]] == O_CONST)
+		e = N.a[e];
+	else if (N.op[e] == O_ADD && N.op[N.a[e]] == O_CONST)
+		e = N.b[e];
+	while (N.op[e] == O_CAST)
+		e = N.a[e];
+	if (N.op[e] == O_VAR)
+		return N.ki[e] == islot ? 1 : 0;
+	if (N.op[e] == O_MUL || N.op[e] == O_SHL) {
+		nid a = N.a[e], b = N.b[e];
+		while (N.op[a] == O_CAST)
+			a = N.a[a];
+		if (N.op[a] == O_CONST && N.op[e] == O_MUL) {
+			nid t = a;
+			a = b;
+			b = t;
+			while (N.op[a] == O_CAST)
+				a = N.a[a];
+		}
+		if (N.op[a] != O_VAR || N.ki[a] != islot || N.op[b] != O_CONST)
+			return 0;
+		m = N.op[e] == O_SHL ? (N.ki[b] >= 0 && N.ki[b] < 16 ?
+		    1LL << N.ki[b] : 0) : N.ki[b];
+		return m > 0 ? m : 0;
+	}
 	return 0;
 }
 
@@ -3577,8 +3741,12 @@ vector_loops(struct cf_unit *u)
 	struct cf_loop *l = xmalloc(sizeof *l);
 	struct cf_iter *it = xmalloc(sizeof *it);
 
+	uint8_t *acc_cls = xcalloc(AM.n + 1, 1);
+
 	free(M.vlanes);
+	free(M.vacc);
 	M.vlanes = xcalloc(AM.n + 1, 1);
+	M.vacc = xcalloc(AM.n + 1, 1);
 	for (n = 1; n < AM.n; n++) {
 		const char *why;
 		uint32_t fn;
@@ -3591,22 +3759,40 @@ vector_loops(struct cf_unit *u)
 			continue;
 		if (l->step != 1 || l->nload + l->nstore == 0)
 			continue;
-		for (k = 0; k < l->nload && ok; k++) {
-			ok = unit_stride(l->load[k].index, l->islot);
-			es = l->load[k].esize > es ? l->load[k].esize : es;
-		}
-		for (k = 0; k < l->nstore && ok; k++) {
-			ok = unit_stride(l->store[k].index, l->islot) &&
-			    !l->store[k].guard;
-			es = l->store[k].esize > es ? l->store[k].esize : es;
+		/* each access: a unit stride, a small stride (interleaved
+		 * loads and stores, shuffled), or a gather (loads; a scatter
+		 * store only with AVX-512) */
+		for (k = 0; k < l->nload + l->nstore && ok; k++) {
+			int isst = k >= l->nload;
+			struct cf_mem *m = isst ? &l->store[k - l->nload] : &l->load[k];
+			uint32_t node = isst ? it->store[k - l->nload].node :
+			    it->load[k].node;
+			int64_t st = index_stride(m->index, l->islot);
+			uint8_t cls = st == 1 ? 1 : st >= 2 && st <= 8 ? (uint8_t)st :
+			    255;
+			if (isst && (m->guard || (cls == 255 && !(M.t &&
+			    (M.t->feat & CF_F(CF_AVX512F))))))
+				ok = 0;
+			es = m->esize > es ? m->esize : es;
+			if (node && node < AM.n)
+				acc_cls[node] = cls;
 		}
 		for (k = 0; k < l->nred && ok; k++)
 			ok = TYK(N.ty[l->rnext[k]]) != K_FLOAT;
-		if (ok && vb / es > 1)
+		if (ok && vb / es > 1) {
 			M.vlanes[n] = (uint8_t)(vb / es > 64 ? 64 : vb / es);
+			for (k = 0; k < l->nload + l->nstore; k++) {
+				int isst = k >= l->nload;
+				uint32_t node = isst ? it->store[k - l->nload].node :
+				    it->load[k].node;
+				if (node && node < AM.n)
+					M.vacc[node] = acc_cls[node];
+			}
+		}
 	}
 	free(l);
 	free(it);
+	free(acc_cls);
 }
 
 static int
@@ -4014,6 +4200,7 @@ static_region(void)
 	memset(M.sobj, 0, (M.nstr + 1) * sizeof *M.sobj);
 	M.no = 0;
 	M.nh = 0;
+	M.vstatic = 0;
 	(void)obj_new(0, MO_DEAD);
 	M.file_out = obj_new(0, MO_FILE);
 	M.file_err = obj_new(0, MO_FILE);
@@ -4051,6 +4238,7 @@ static_region(void)
 		}
 	M.nstatic_o = M.no;
 	M.nstatic_h = M.nh;
+	M.vstatic0 = M.vstatic;
 	M.nstatic_gt = M.ngt;
 	M.static_ok = 1;
 }
@@ -4077,7 +4265,9 @@ run_point(uint64_t p)
 		M.ngt = M.nstatic_gt;
 		M.no = M.nstatic_o;
 		M.nh = M.nstatic_h;
+		M.vstatic = M.vstatic0;
 	} else {
+		M.vstatic = 0;
 		for (k = 0; k < M.ngt; k++)
 			M.gobj[M.gtouch[k]] = 0;
 		M.ngt = 0;
@@ -4087,6 +4277,9 @@ run_point(uint64_t p)
 		(void)obj_new(0, MO_DEAD);	/* object 0: null */
 	}
 	M.nl = M.fbase = 0;
+	memset(M.vslab, 0, sizeof M.vslab);
+	M.vheap = 1ULL << 40;
+	M.vstack = 2ULL << 40;
 	M.depth = 0;
 	M.seek = 0;
 	M.steps = 0;
@@ -4211,6 +4404,10 @@ run_point(uint64_t p)
 				r = mvi(0);
 			}
 		}
+		if (getenv("UCAS_METER"))
+			fprintf(stderr, "meter: %.1f cycles; L1 %ld L2 %ld L3 %ld mem %ld; "
+			    "branch misses %ld; steps %ld\n", M.cost, UA.hits[0],
+			    UA.hits[1], UA.hits[2], UA.hits[3], UA.bmiss, M.steps);
 		if (tcls(rt) == TC_INT)
 			mend(END_RET, (int64_t)r.u, 1);
 		if (tcls(rt) == TC_VOID)

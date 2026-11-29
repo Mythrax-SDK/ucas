@@ -150,7 +150,9 @@ run_reset(void)
 		M.ngt = M.nstatic_gt;
 		M.no = M.nstatic_o;
 		M.nh = M.nstatic_h;
+		M.vstatic = M.vstatic0;
 	} else {
+		M.vstatic = 0;
 		for (k = 0; k < M.ngt; k++)
 			M.gobj[M.gtouch[k]] = 0;
 		M.ngt = 0;
@@ -162,6 +164,9 @@ run_reset(void)
 		M.file_err = obj_new(0, MO_FILE);
 	}
 	M.nl = M.fbase = 0;
+	memset(M.vslab, 0, sizeof M.vslab);
+	M.vheap = 1ULL << 40;
+	M.vstack = 2ULL << 40;
 	M.depth = 0;
 	M.seek = 0;
 	M.steps = 0;
@@ -2082,6 +2087,209 @@ struct_name(uint32_t st)
 }
 
 /*
+ * The heap form: every object of the struct came from malloc or calloc
+ * at sites whose objects held only it (none resized); each such call
+ * becomes ucas_split_alloc_TAG, which allocates the hot block (its size
+ * as the program computes it, with the smaller struct) and a parallel
+ * cold block and links them; the frees of those objects become
+ * ucas_split_free_TAG.
+ */
+static int
+prop_split_heap(const char *src, uint32_t st, const struct slayout *L,
+    const long *acc, long top, uint64_t sites, struct arch_cand *cd, int div)
+{
+	uint32_t n, from, to, dummy, kw, j, lb0;
+	int k, cold[SL_MAXF], ncold = 0, nhot = 0, ne = 0, z, q;
+	unsigned csize = 0;
+	struct arch_edit ed[512];
+	struct sbuf cb = {0}, b = {0};
+	const char *tag = sym_str(CT.tag[st]);
+
+	for (k = 0; k < L->nf; k++) {
+		cold[k] = acc[k] * div < top;
+		if (cold[k])
+			ncold++, csize += CT.size[CT.fty[L->f[k]]];
+		else
+			nhot++;
+	}
+	if (!ncold || !nhot || csize < 16)
+		return 0;
+	for (n = 1; n < AM.n; n++) {
+		if ((AM.kind[n] == CA_ASSIGN || AM.kind[n] == CA_COMPOUND) &&
+		    ct_unqual(AM.ty[n]) == st)
+			return 0;
+		if (AM.kind[n] == CA_DECL && ct_unqual(SM.ty[AM.iv[n]]) == st)
+			return 0;
+	}
+	/* the sites: malloc or calloc, never resized, their objects freed
+	 * only by frees that free nothing else */
+	for (q = 0; q < (int)OB.nsite; q++) {
+		uint32_t cs;
+		const char *cn;
+		if (!(sites >> q & 1))
+			continue;
+		if (OB.resized[q])
+			return 0;
+		cs = callee_sym(OB.site[q]);
+		cn = cs != NOTOK ? sym_str(SM.name[cs]) : "";
+		if (strcmp(cn, "malloc") && strcmp(cn, "calloc"))
+			return 0;
+	}
+	for (j = 0; j < OB.nfree; j++) {
+		uint32_t fs = OB.freesite[j];
+		if (!fs || !(sites >> (fs - 1) & 1))
+			continue;
+		if (OB.freebad[j])
+			return 0;
+	}
+	/* the struct's statement, as for the array form */
+	kw = L->lb;
+	while (kw > 0) {
+		size_t l;
+		const char *x = cf_tok_text(M.u, kw - 1, &l);
+		if (M.u->tk.kind[kw - 1] == CK_ID && ((l == 6 && (!memcmp(x,
+		    "struct", 6) || !memcmp(x, "static", 6))) || (l == 7 &&
+		    !memcmp(x, "typedef", 7)) || M.u->tk.sym[kw - 1] == CT.tag[st]))
+			kw--;
+		else
+			break;
+	}
+	if (!tok_span(kw, &from, &dummy) || !tok_span(L->lb, &lb0, &dummy) ||
+	    !tok_span(L->rb, &dummy, &to))
+		return 0;
+	sb_printf(&cb, "struct ucas_cold_%s {\n", tag);
+	for (k = 0; k < L->nf; k++)
+		if (cold[k]) {
+			sb_puts(&cb, "\t");
+			ct_str(&cb, CT.fty[L->f[k]], sym_str(CT.fname[L->f[k]]));
+			sb_puts(&cb, ";\n");
+		}
+	/* a pool's link and mark: the cold parts of single objects come
+	 * from chunks, away from the hot ones, and go back to a free list */
+	sb_printf(&cb, "\tstruct ucas_cold_%s *ucas_next;\n\tunsigned char "
+	    "ucas_pool;\n};\n", tag);
+	ed[ne].from = from;
+	ed[ne].to = from;
+	ed[ne++].with = cb.p;
+	sb_puts(&b, "{\n");
+	for (k = 0; k < L->nf; k++)
+		if (!cold[k]) {
+			sb_puts(&b, "\t");
+			ct_str(&b, CT.fty[L->f[k]], sym_str(CT.fname[L->f[k]]));
+			sb_puts(&b, ";\n");
+		}
+	sb_printf(&b, "\tstruct ucas_cold_%s *ucas_cold;\n};\n", tag);
+	sb_printf(&b, "static struct ucas_cold_%s *ucas_pool_%s, *ucas_freel_%s, "
+	    "ucas_zero_%s;\nstatic unsigned long ucas_left_%s;\n", tag, tag, tag,
+	    tag, tag);
+	sb_printf(&b, "static void *ucas_split_alloc_%s(unsigned long n, int zero)"
+	    "\n{\n\tunsigned long k = n / sizeof(struct %s), i;\n"
+	    "\tstruct %s *h = zero ? calloc(k ? k : 1, sizeof(struct %s)) : "
+	    "malloc(n);\n\tstruct ucas_cold_%s *c;\n", tag, tag, tag, tag, tag);
+	sb_printf(&b, "\tif (k == 1) {\n\t\tif (ucas_freel_%s) {\n"
+	    "\t\t\tc = ucas_freel_%s;\n\t\t\tucas_freel_%s = c->ucas_next;\n"
+	    "\t\t} else {\n\t\t\tif (!ucas_left_%s) {\n"
+	    "\t\t\t\tucas_pool_%s = malloc(256 * sizeof *c);\n"
+	    "\t\t\t\tucas_left_%s = 256;\n\t\t\t}\n"
+	    "\t\t\tc = ucas_pool_%s++;\n\t\t\tucas_left_%s--;\n\t\t}\n"
+	    "\t\tif (zero)\n\t\t\t*c = ucas_zero_%s;\n\t\tc->ucas_pool = 1;\n"
+	    "\t} else {\n\t\tc = zero ? calloc(k ? k : 1, sizeof *c) : "
+	    "malloc((k ? k : 1) * sizeof *c);\n\t\tfor (i = 0; i < k; i++)\n"
+	    "\t\t\tc[i].ucas_pool = 0;\n\t}\n"
+	    "\tfor (i = 0; i < k; i++)\n\t\th[i].ucas_cold = &c[i];\n"
+	    "\treturn h;\n}\n", tag, tag, tag, tag, tag, tag, tag, tag, tag);
+	sb_printf(&b, "static void ucas_split_free_%s(void *p)\n{\n"
+	    "\tif (p) {\n\t\tstruct ucas_cold_%s *c = ((struct %s *)p)->"
+	    "ucas_cold;\n\t\tif (c->ucas_pool) {\n\t\t\tc->ucas_next = "
+	    "ucas_freel_%s;\n\t\t\tucas_freel_%s = c;\n\t\t} else\n"
+	    "\t\t\tfree(c);\n\t\tfree(p);\n\t}\n}", tag, tag, tag, tag,
+	    tag);
+	ed[ne].from = lb0;
+	ed[ne].to = to + 1;	/* the ';' after the body goes with it */
+	{
+		/* the body's ';' is the next token */
+		size_t l;
+		const char *x = cf_tok_text(M.u, L->rb + 1, &l);
+		if (l != 1 || x[0] != ';') {
+			free(b.p);
+			goto no;
+		}
+		(void)tok_span(L->rb + 1, &dummy, &ed[ne].to);
+	}
+	ed[ne++].with = b.p;
+	/* the allocations */
+	for (q = 0; q < (int)OB.nsite; q++) {
+		uint32_t cn = OB.site[q], c0, c1, a0, a1, b0, b1;
+		uint32_t cs = callee_sym(cn);
+		struct sbuf w = {0};
+		if (!(sites >> q & 1))
+			continue;
+		if (!cf_span(M.u, cn, &c0, &c1) || AM.c[cn] < 1 ||
+		    !cf_span(M.u, AM.lst[AM.b[cn]], &a0, &a1))
+			goto no;
+		if (!strcmp(sym_str(SM.name[cs]), "calloc")) {
+			if (AM.c[cn] < 2 || !cf_span(M.u, AM.lst[AM.b[cn] + 1], &b0, &b1))
+				goto no;
+			sb_printf(&w, "ucas_split_alloc_%s((unsigned long)(%.*s) * "
+			    "(unsigned long)(%.*s), 1)", tag, (int)(a1 - a0), src + a0,
+			    (int)(b1 - b0), src + b0);
+		} else
+			sb_printf(&w, "ucas_split_alloc_%s((unsigned long)(%.*s), 0)",
+			    tag, (int)(a1 - a0), src + a0);
+		ed[ne].from = c0;
+		ed[ne].to = c1;
+		ed[ne++].with = w.p;
+	}
+	/* the frees of their objects */
+	for (j = 0; j < OB.nfree && ne < 500; j++) {
+		uint32_t fs = OB.freesite[j], f0, f1, a0, a1, fn = OB.freen[j];
+		struct sbuf w = {0};
+		if (!fs || !(sites >> (fs - 1) & 1))
+			continue;
+		if (!cf_span(M.u, fn, &f0, &f1) || AM.c[fn] < 1 ||
+		    !cf_span(M.u, AM.lst[AM.b[fn]], &a0, &a1))
+			goto no;
+		sb_printf(&w, "ucas_split_free_%s(%.*s)", tag, (int)(a1 - a0),
+		    src + a0);
+		ed[ne].from = f0;
+		ed[ne].to = f1;
+		ed[ne++].with = w.p;
+	}
+	for (n = 1; n < AM.n && ne < 510; n++) {
+		uint32_t fx;
+		if (AM.kind[n] != CA_MEMBER && AM.kind[n] != CA_ARROW)
+			continue;
+		for (k = 0; k < L->nf && L->f[k] != (uint32_t)AM.iv[n]; k++)
+			;
+		if (k == L->nf || !cold[k])
+			continue;
+		if (!tok_span(AM.t1[n], &fx, &dummy))
+			goto no;
+		ed[ne].from = fx;
+		ed[ne].to = fx;
+		ed[ne++].with = strdup("ucas_cold->");
+	}
+	if (ne >= 510)
+		goto no;
+	cd->src = splice_n(src, ed, ne);
+	for (z = 0; z < ne; z++)
+		free(ed[z].with);
+	if (!cd->src)
+		return 0;
+	cd->kind = 14;
+	cd->narr = ncold;
+	snprintf(cd->what, sizeof cd->what, "split %s: %d cold field%s (%u bytes, "
+	    "accessed under 1/%d as often as the hottest) behind a pointer, "
+	    "allocated with each malloc of it", struct_name(st), ncold,
+	    ncold == 1 ? "" : "s", csize, div);
+	return 1;
+no:
+	for (z = 0; z < ne; z++)
+		free(ed[z].with);
+	return 0;
+}
+
+/*
  * Hot/cold splitting (structure splitting: Chilimbi, Davidson, Larus,
  * PLDI 1999; Hundt et al., CGO 2006): the fields accessed less than a
  * tenth as often as the hottest go to a struct of their own behind a
@@ -2104,7 +2312,9 @@ prop_split(const char *src, uint32_t st, struct arch_cand *cd, int div)
 	const char *tag, *an;
 	int64_t cnt;
 
-	if (!D.ismain || !slayout_get(st, &L) || !CT.tag[st])
+	uint64_t sites = 0;
+
+	if (!slayout_get(st, &L) || !CT.tag[st])
 		return 0;
 	tag = sym_str(CT.tag[st]);
 	for (k = 0; k < L.nf; k++) {
@@ -2112,14 +2322,20 @@ prop_split(const char *src, uint32_t st, struct arch_cand *cd, int div)
 		acc[k] = sl >= 0 ? OB.facc[sl] : 0;
 		top = acc[k] > top ? acc[k] : top;
 		if (sl >= 0) {
-			if (OB.fmixed[sl] || (arr && OB.fobj[sl] != arr))
+			if (OB.fmixed[sl] || (arr && OB.fobj[sl] && OB.fobj[sl] != arr))
 				return 0;
-			arr = OB.fobj[sl];
+			if (OB.fobj[sl])
+				arr = OB.fobj[sl];
+			sites |= OB.fsites[sl];
 		}
 		if (CT.fbits[L.f[k]])
 			return 0;
 	}
-	if (!arr || top == 0)
+	if (top == 0 || (arr && sites) || (!arr && !sites))
+		return 0;
+	if (sites)
+		return prop_split_heap(src, st, &L, acc, top, sites, cd, div);
+	if (!D.ismain)
 		return 0;
 	arr--;
 	if (CT.kind[SM.ty[arr]] != CT_ARRAY || ct_unqual(CT.base[SM.ty[arr]]) !=

@@ -3,7 +3,7 @@ c optimize: 3 functions, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v
   steps (line 8): not lowered: a loop that may run more than 66 times
   main (line 18): not lowered: line 18: a parameter that is not an integer or a float (argv)
   main: architecture rewrite (not applied: the macro rewrite is cheaper): tabulate steps: a table of 99 values over x in [1, 99] (exact for every input)
-    proof: each rewrite as stated, the whole program validated on all 110 inputs of the contract; cost 29478.3 -> 1290.2 cycles per run
+    proof: each rewrite as stated, the whole program validated on all 110 inputs of the contract; cost 29664.3 -> 1488.7 cycles per run
     changed lines (not applied):
       static int ucas_orig_steps(unsigned x)
       /* ucas: steps as a table over the box its arguments were seen in (every entry its value, computed) */
@@ -23,7 +23,7 @@ c optimize: 3 functions, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v
       		return ucas_memo_steps[ucas_i];
       	return ucas_orig_steps(x);
   main (line 18): macro rewrite: 3 behaviours over 110 inputs; the behaviour chosen by a decision tree
-    proof: exhaustive over the contract (all 110 inputs run through both programs: translation validation); cost 29478.3 -> 882.0 cycles per run
+    proof: exhaustive over the contract (all 110 inputs run through both programs: translation validation); cost 29664.3 -> 857.3 cycles per run
     e.g. argc = 2, argv[1] = "0": log_event(1, "longest"); stdout "longest chain up to 1: 1 (0 steps)\n"; return 0
 optimised C:
   /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
@@ -231,50 +231,15 @@ c optimize: 3 functions, 2 rewrites proved (0 exhaustive, 2 by SAT) for x86-64-v
       		sum = cf_rn0;
       	}
       }
-  main: architecture rewrite: dispatch: lookup rebuilt over the strings of length 3..3 in [97, 109] it was called with (exhaustive there), the original for any other (exact for every input); stack: the malloc of 16 bytes at line 68 becomes a buffer of main (its objects never outlive it) (validated over the contract)
-    proof: each rewrite as stated, the whole program validated on all 2198 inputs of the contract; cost 1027.6 -> 858.5 cycles per run (c optimize alone: 1027.6)
-  main (line 28): macro rewrite (not applied: not cheaper): 4 behaviours over 2198 inputs; the behaviour chosen by a decision tree
-    proof: exhaustive over the contract (all 2198 inputs run through both programs: translation validation); cost 1027.6 -> 895.7 cycles per run (c optimize alone: 1027.6)
+  main: architecture rewrite (not applied: the macro rewrite is cheaper): stack: the malloc of 16 bytes at line 30 becomes a buffer of main (its objects never outlive it) (validated over the contract)
+    proof: each rewrite as stated, the whole program validated on all 2198 inputs of the contract; cost 848.5 -> 825.5 cycles per run (c optimize alone: 848.5)
+    changed lines (not applied):
+      	union { long double ucas_a; void *ucas_p; unsigned char ucas_b[16]; } ucas_hs0;
+      	int *v = ((void *)ucas_hs0.ucas_b);	/* never checked: assumed to succeed */
+      	(void)0;
+  main (line 28): macro rewrite: 4 behaviours over 2198 inputs; the behaviour chosen by a decision tree
+    proof: exhaustive over the contract (all 2198 inputs run through both programs: translation validation); cost 848.5 -> 695.9 cycles per run (c optimize alone: 848.5)
     e.g. argc = 1, argv[1] = "aaa": stderr "usage: calc add|sub|mul\n"; return 2
-    code (not applied):
-      #ifndef UCAS_MACRO_HELPERS
-      #define UCAS_MACRO_HELPERS
-      static long ucas_m_slen(const char *s) { long n = 0; while (s[n]) n++; return n; }
-      static long ucas_m_sdec(const char *s) { long v = 0; int g = *s == '-'; s += g; while (*s) v = v * 10 + (*s++ - '0'); return g ? -v : v; }
-      static long ucas_m_sidx(const char *s, long lmin, long r, int clo)
-      {
-      	long n = ucas_m_slen(s), b = 0, p = 1, ix = 0, k;
-      	for (k = 0; k < n; k++) { if (k >= lmin) b += p; p *= r; }
-      	for (k = n - 1; k >= 0; k--) ix = ix * r + ((unsigned char)s[k] - clo);
-      	return b + ix;
-      }
-      static long ucas_m_streq(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
-      static long ucas_m_sch(const char *s, int k) { int j; for (j = 0; j < k; j++) if (!s[j]) return -1; return s[k] ? (unsigned char)s[k] : -1; }
-      #endif
-      int main(int argc, char **argv)
-      {
-      	/* ucas macro rewrite: 2198 inputs, 4 behaviours; see the report */
-      	long ucas_f0 = (long)argc;
-      	long ucas_f3 = (argc > 1 ? ucas_m_sidx(argv[1], 3, 13, 97) : 0L);
-      	switch ((int)(ucas_f0 < 2L ? 0L : (ucas_f3 < 168L ? 1L : ucas_f3 < 169L ? 2L : ucas_f3 < 546L ? 1L : ucas_f3 < 547L ? 3L : 1L))) {
-      	case 0: {
-      	fputs("usage: calc add|sub|mul\n", stderr);
-      	return (int)2L;
-      	}
-      	case 1: {
-      	fprintf(stderr, "unknown command %s\n", argv[1]);
-      	return (int)1L;
-      	}
-      	case 2: {
-      	fputs("unknown command mma\n", stderr);
-      	return (int)1L;
-      	}
-      	default: {
-      	fputs("add: 3 4 5 6 (sum 18)\n", stdout);
-      	return (int)0L;
-      	}
-      	}
-      }
 optimised C:
   /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
   #include <stdint.h>
@@ -286,18 +251,7 @@ optimised C:
   enum cmd { CMD_ADD, CMD_SUB, CMD_MUL, CMD_NONE };
   static const char *const names[] = {"add", "sub", "mul"};
   
-  #ifndef UCAS_MACRO_INBOX
-  #define UCAS_MACRO_INBOX
-  static int ucas_m_inbox(const char *s, int lmin, int lmax, int clo, int chi)
-  {
-  	int n = 0;
-  	for (; s[n]; n++)
-  		if (n >= lmax || (unsigned char)s[n] < clo || (unsigned char)s[n] > chi)
-  			return 0;
-  	return n >= lmin;
-  }
-  #endif
-  static enum cmd ucas_orig_lookup(const char *s)
+  static enum cmd lookup(const char *s)
   {
   	int k;
   	for (k = 0; k < 3; k++)
@@ -305,9 +259,15 @@ optimised C:
   			return (enum cmd)k;
   	return CMD_NONE;
   }
+  
+  static int apply(enum cmd c, int a, int b)
+  {
+  	return (int)((((((((uint32_t)((c)) != (uint32_t)(((uint32_t)0u)))) && (((uint32_t)((c)) != (uint32_t)(((uint32_t)1u)))))) && (((uint32_t)((c)) != (uint32_t)(((uint32_t)2u)))))) ? (int32_t)(((int32_t)0)) : (int32_t)(((((uint32_t)((c)) == (uint32_t)(((uint32_t)2u)))) ? (int32_t)(((int32_t)((uint32_t)((a)) * (uint32_t)((b))))) : (int32_t)(((((uint32_t)((c)) == (uint32_t)(((uint32_t)1u)))) ? (int32_t)(((int32_t)((uint32_t)((a)) - (uint32_t)((b))))) : (int32_t)(((int32_t)((uint32_t)((a)) + (uint32_t)((b))))))))));
+  }
+  
   #ifndef UCAS_MACRO_HELPERS
   #define UCAS_MACRO_HELPERS
-  static long ucas_m_slen(const char *s) { long n = 0; n += strlen((const char *)s + n); return n; }
+  static long ucas_m_slen(const char *s) { long n = 0; while (s[n]) n++; return n; }
   static long ucas_m_sdec(const char *s) { long v = 0; int g = *s == '-'; s += g; while (*s) v = v * 10 + (*s++ - '0'); return g ? -v : v; }
   static long ucas_m_sidx(const char *s, long lmin, long r, int clo)
   {
@@ -319,50 +279,31 @@ optimised C:
   static long ucas_m_streq(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
   static long ucas_m_sch(const char *s, int k) { int j; for (j = 0; j < k; j++) if (!s[j]) return -1; return s[k] ? (unsigned char)s[k] : -1; }
   #endif
-  static enum cmd ucas_syn_lookup(const char *s)
-  {
-  	/* ucas macro rewrite: 2197 inputs, 1 behaviour; see the report */
-  	long ucas_f6 = ucas_m_streq(s, "add");
-  	return ((enum cmd)((uint32_t)((uint32_t)(((uint32_t)((uint32_t)(((uint32_t)((ucas_f6)))) - (uint32_t)(((uint32_t)((uint32_t)(((uint32_t)((ucas_f6)))) << (((uint32_t)2u)))))))) + (uint32_t)(((uint32_t)3u)))));
-  }
-  
-  static enum cmd lookup(const char *s)
-  {
-  	if (ucas_m_inbox(s, 3, 3, 97, 109))
-  		return ucas_syn_lookup(s);
-  	return ucas_orig_lookup(s);
-  }
-  
-  static int apply(enum cmd c, int a, int b)
-  {
-  	return (int)((((((((uint32_t)((c)) != (uint32_t)(((uint32_t)0u)))) && (((uint32_t)((c)) != (uint32_t)(((uint32_t)1u)))))) && (((uint32_t)((c)) != (uint32_t)(((uint32_t)2u)))))) ? (int32_t)(((int32_t)0)) : (int32_t)(((((uint32_t)((c)) == (uint32_t)(((uint32_t)2u)))) ? (int32_t)(((int32_t)((uint32_t)((a)) * (uint32_t)((b))))) : (int32_t)(((((uint32_t)((c)) == (uint32_t)(((uint32_t)1u)))) ? (int32_t)(((int32_t)((uint32_t)((a)) - (uint32_t)((b))))) : (int32_t)(((int32_t)((uint32_t)((a)) + (uint32_t)((b))))))))));
-  }
-  
   int main(int argc, char **argv)
   {
-  	union { long double ucas_a; void *ucas_p; unsigned char ucas_b[16]; } ucas_hs0;
-  	int *v = ((void *)ucas_hs0.ucas_b);	/* never checked: assumed to succeed */
-  	int k, sum = 0;
-  	enum cmd c;
-  	if (argc < 2) {
-  		fprintf(stderr, "usage: %s add|sub|mul\n", "calc");
-  		return 2;
+  	/* ucas macro rewrite: 2198 inputs, 4 behaviours; see the report */
+  	long ucas_f0 = (long)argc;
+  	long ucas_f3 = (argc > 1 ? ucas_m_sidx(argv[1], 3, 13, 97) : 0L);
+  	switch ((int)(ucas_f0 < 2L ? 0L : (ucas_f3 < 168L ? 1L : ucas_f3 < 169L ? 2L : ucas_f3 < 546L ? 1L : ucas_f3 < 547L ? 3L : 1L))) {
+  	case 0: {
+  	fputs("usage: calc add|sub|mul\n", stderr);
+  	return (int)2L;
   	}
-  	c = lookup(argv[1]);
-  	if (c == CMD_NONE) {
-  		fprintf(stderr, "unknown command %s\n", argv[1]);
-  		return 1;
+  	case 1: {
+  	fprintf(stderr, "unknown command %s\n", argv[1]);
+  	return (int)1L;
   	}
-  	for (k = 0; k < 4; k++)
-  		{
-  		v[k] = (int)((((((((uint32_t)((c)) != (uint32_t)(((uint32_t)0u)))) && (((uint32_t)((c)) != (uint32_t)(((uint32_t)1u)))))) && (((uint32_t)((c)) != (uint32_t)(((uint32_t)2u)))))) ? (int32_t)(((int32_t)0)) : (int32_t)(((((uint32_t)((c)) == (uint32_t)(((uint32_t)2u)))) ? (int32_t)(((int32_t)((uint32_t)(((int32_t)3)) * (uint32_t)((k))))) : (int32_t)(((((uint32_t)((c)) == (uint32_t)(((uint32_t)1u)))) ? (int32_t)(((int32_t)((uint32_t)((k)) - (uint32_t)(((int32_t)3))))) : (int32_t)(((int32_t)((uint32_t)((k)) + (uint32_t)(((int32_t)3))))))))));
+  	case 2: {
+  	fputs("unknown command mma\n", stderr);
+  	return (int)1L;
   	}
-  	for (k = 0; k < 4; k++)
-  		sum += v[k];
-  	printf("%s: %d %d %d %d (sum %d)\n", argv[1], v[0], v[1], v[2], v[3], sum);
-  	(void)0;
-  	return 0;
+  	default: {
+  	fputs("add: 3 4 5 6 (sum 18)\n", stdout);
+  	return (int)0L;
+  	}
+  	}
   }
+  
 > c optimize cfront/macro4.c nofile contract cfront/macro4.ucm trace
   trace: classify round 0: 56 candidates, cost 39.0
   trace:   a ?: that always takes its first arm (cost 0.0): differs on a sample
@@ -488,36 +429,15 @@ c optimize: 3 functions, 3 rewrites proved (1 exhaustive, 2 by SAT) for x86-64-v
     before: prec(t) > maxp
     after:  (int)((int32_t)(((int32_t)(((((((int32_t)(((int32_t)(((((int32_t)(((int32_t)(((uint32_t)((t)) == (uint32_t)(((uint32_t)0u)))))) != (int32_t)(((int32_t)0)))) || (((int32_t)(((int32_t)(((uint32_t)((t)) == (uint32_t)(((uint32_t)1u)))))) != (int32_t)(((int32_t)0)))))))) == (int32_t)(((int32_t)0)))) && (((int32_t)(((int32_t)(((((int32_t)(((int32_t)(((uint32_t)((t)) == (uint32_t)(((uint32_t)2u)))))) != (int32_t)(((int32_t)0)))) || (((int32_t)(((int32_t)(((uint32_t)((t)) == (uint32_t)(((uint32_t)3u)))))) != (int32_t)(((int32_t)0)))))))) == (int32_t)(((int32_t)0)))))) ? (int32_t)(((int32_t)0)) : (int32_t)(((((int32_t)(((int32_t)(((((int32_t)(((int32_t)(((uint32_t)((t)) == (uint32_t)(((uint32_t)0u)))))) != (int32_t)(((int32_t)0)))) || (((int32_t)(((int32_t)(((uint32_t)((t)) == (uint32_t)(((uint32_t)1u)))))) != (int32_t)(((int32_t)0)))))))) == (int32_t)(((int32_t)0)))) ? (int32_t)(((int32_t)2)) : (int32_t)(((int32_t)1)))))) > (int32_t)((maxp)))))
   main (line 31): not lowered: line 31: a parameter that is not an integer or a float (argv)
-trace: architecture: tabulate classify: a table of 18 values over c in [40, 57]: 795.3 -> 755.5 cycles per run
-trace: architecture: tabulate prec: a table of 4 values over t in [0, 3]: 795.3 -> 791.5 cycles per run
+trace: architecture: tabulate classify: a table of 18 values over c in [40, 57]: 795.3 -> 765.5 cycles per run
+trace: architecture: tabulate prec: a table of 4 values over t in [0, 3]: 795.3 -> 801.5 cycles per run
 trace: architecture: re-encode the enum of T_PLUS: 6 constants take the code classify makes them from, and classify rebuilt for the new codes: 795.3 -> 924.7 cycles per run
 trace: architecture: rebuild classify from its values over its parameters' whole types: 795.3 -> 924.7 cycles per run
-trace: architecture: tabulate prec: a table of 4 values over t in [0, 3]: 755.5 -> 751.6 cycles per run
-trace: architecture: rebuild classify from its values over its parameters' whole types: 755.5 -> 1001.8 cycles per run
-trace: architecture: rebuild classify from its values over its parameters' whole types: 751.6 -> 998.0 cycles per run
-  main: architecture rewrite (a hint: not applied, the option macro applies it): tabulate classify: a table of 18 values over c in [40, 57] (exact for every input); tabulate prec: a table of 4 values over t in [0, 3] (exact for every input)
-    proof: each rewrite as stated, the whole program validated on all 6175 inputs of the contract; cost 795.3 -> 751.6 cycles per run (c optimize alone: 1064.0)
-    changed lines (not applied):
-      static enum tok ucas_orig_classify(char c)
-      /* ucas: classify as a table over the box its arguments were seen in (every entry its value, computed) */
-      static const unsigned char ucas_memo_classify[18] = {
-      	4L, 5L, 2L, 0L, 7L, 1L, 7L, 3L, 6L, 6L, 6L, 6L,
-      	6L, 6L, 6L, 6L, 6L, 6L
-      };
-      	if ((unsigned long)((long)c - (40L)) <= 17UL) {
-      		unsigned long ucas_i = 0 + 1UL * (unsigned long)((long)c - (40L));
-      		return ucas_memo_classify[ucas_i];
-      	return ucas_orig_classify(c);
-      static int ucas_orig_prec(enum tok t)
-      /* ucas: prec as a table over the box its arguments were seen in (every entry its value, computed) */
-      static const unsigned char ucas_memo_prec[4] = {
-      	1L, 1L, 2L, 2L
-      };
-      	if ((unsigned long)((long)t - (0L)) <= 3UL) {
-      		unsigned long ucas_i = 0 + 1UL * (unsigned long)((long)t - (0L));
-      		return ucas_memo_prec[ucas_i];
-      	return ucas_orig_prec(t);
-trace: macro rewrite of main: 795.3 -> 1700.9 cycles per run, c optimize alone 1064.0: not shown
+trace: architecture: tabulate prec: a table of 4 values over t in [0, 3]: 765.5 -> 761.6 cycles per run
+trace: architecture: rebuild classify from its values over its parameters' whole types: 765.5 -> 934.7 cycles per run
+trace: architecture: rebuild classify from its values over its parameters' whole types: 761.6 -> 930.8 cycles per run
+trace: architecture rewrites of main: 795.3 -> 761.6 cycles per run, c optimize alone 1027.7: not shown
+trace: macro rewrite of main: 795.3 -> 1709.7 cycles per run, c optimize alone 1027.7: not shown
 optimised C:
   /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
   #include <stdint.h>
@@ -593,7 +513,7 @@ c optimize: 2 functions, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v
   vowels (line 6): not lowered: line 6: a parameter that is not an integer or a float (s)
   main (line 15): not lowered: line 15: a parameter that is not an integer or a float (argv)
   main: architecture rewrite (a hint: not applied, the option macro applies it): stack: the malloc of 16 bytes at line 17 becomes a buffer of main (its objects never outlive it) (validated over the contract); hoist strlen(s) out of the loop at line 9 (it returned the same value all through each run of the loop) (validated over the contract)
-    proof: each rewrite as stated, the whole program validated on all 18278 inputs of the contract; cost 687.2 -> 615.4 cycles per run
+    proof: each rewrite as stated, the whole program validated on all 18278 inputs of the contract; cost 1079.2 -> 1007.4 cycles per run
     changed lines (not applied):
       	{ unsigned long ucas_h0 = strlen(s); for (k = 0; k < (int)ucas_h0; k++)
       			n++; }
@@ -687,13 +607,13 @@ c optimize: 2 functions, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v
   roll (line 5): not lowered: line 7: a call of rand (not defined in this file)
   main (line 11): not lowered: line 11: a parameter that is not an integer or a float (argv)
   main: architecture rewrite (not applied: the macro rewrite is cheaper): stack: the malloc of 4 bytes at line 13 becomes a buffer of main (its objects never outlive it) (validated over the contract)
-    proof: each rewrite as stated, the whole program validated on all 3 inputs of the contract; cost 447.2 -> 407.4 cycles per run
+    proof: each rewrite as stated, the whole program validated on all 3 inputs of the contract; cost 512.6 -> 472.8 cycles per run
     changed lines (not applied):
       	union { long double ucas_a; void *ucas_p; unsigned char ucas_b[4]; } ucas_hs0;
       	int *p = ((void *)ucas_hs0.ucas_b);
       	(void)0;
   main (line 11): macro rewrite: 1 behaviour over 3 inputs
-    proof: exhaustive over the contract (all 3 inputs run through both programs: translation validation); cost 447.2 -> 268.7 cycles per run
+    proof: exhaustive over the contract (all 3 inputs run through both programs: translation validation); cost 512.6 -> 268.7 cycles per run
     e.g. argc = 1: stdout "1\n"; return 0
 optimised C:
   /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
@@ -1036,26 +956,26 @@ c optimize: 1 function, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v3
       		peak = cf_rn0;
       	}
       }
-trace: architecture: narrow hist (4-byte elements) to unsigned char: its values stay in [0, 10]: 389997.9 -> 388612.7 cycles per run
-trace: architecture: pack: hist (256 elements of 4 bytes, values in [0, 10]) in 4 bits each, 128 bytes: 389997.9 -> 430849.4 cycles per run
-trace: architecture: soa: ps (an array of 2048 structs used field by field) as 8 arrays, one per field: 389997.9 -> 75862.4 cycles per run
-trace: architecture: narrow the fields of struct particle: short x in [-18, 2065], signed char vx in [-2, 2]: 389997.9 -> 389997.9 cycles per run
-trace: architecture: bit-fields in struct particle: x:13, vx:3 (their ranges as seen): 389997.9 -> 382104.9 cycles per run
-trace: architecture: order struct particle hottest first: x (133120 accesses) leads: 389997.9 -> 389997.9 cycles per run
-trace: architecture: order struct particle by affinity: x with vx (accessed together 112640 times): 389997.9 -> 389997.9 cycles per run
-trace: architecture: split struct particle: 6 cold fields (24 bytes, accessed under 1/2 as often as the hottest) behind a pointer, their storage a parallel array of ps: 389997.9 -> 293956.3 cycles per run
-trace: architecture: narrow ucas_ps_x (4-byte elements) to short: its values stay in [-18, 2065]: 75862.4 -> 69046.4 cycles per run
-trace: architecture: narrow ucas_ps_vx (4-byte elements) to signed char: its values stay in [-2, 2]: 75862.4 -> 65638.4 cycles per run
-trace: architecture: narrow hist (4-byte elements) to unsigned char: its values stay in [0, 10]: 75862.4 -> 74479.2 cycles per run
-trace: architecture: pack: hist (256 elements of 4 bytes, values in [0, 10]) in 4 bits each, 128 bytes: 75862.4 -> 116715.9 cycles per run
-trace: architecture: narrow ucas_ps_x (4-byte elements) to short: its values stay in [-18, 2065]: 65638.4 -> 46018.2 cycles per run
-trace: architecture: narrow hist (4-byte elements) to unsigned char: its values stay in [0, 10]: 65638.4 -> 64255.2 cycles per run
-trace: architecture: pack: hist (256 elements of 4 bytes, values in [0, 10]) in 4 bits each, 128 bytes: 65638.4 -> 106491.9 cycles per run
-trace: architecture: narrow hist (4-byte elements) to unsigned char: its values stay in [0, 10]: 46018.2 -> 44634.9 cycles per run
-trace: architecture: pack: hist (256 elements of 4 bytes, values in [0, 10]) in 4 bits each, 128 bytes: 46018.2 -> 86871.7 cycles per run
-trace: architecture: pack: hist (256 elements of 1 bytes, values in [0, 10]) in 4 bits each, 128 bytes: 44634.9 -> 86871.7 cycles per run
+trace: architecture: narrow hist (4-byte elements) to unsigned char: its values stay in [0, 10]: 389985.1 -> 388639.1 cycles per run
+trace: architecture: pack: hist (256 elements of 4 bytes, values in [0, 10]) in 4 bits each, 128 bytes: 389985.1 -> 430865.8 cycles per run
+trace: architecture: soa: ps (an array of 2048 structs used field by field) as 8 arrays, one per field: 389985.1 -> 75913.9 cycles per run
+trace: architecture: narrow the fields of struct particle: short x in [-18, 2065], signed char vx in [-2, 2]: 389985.1 -> 389985.1 cycles per run
+trace: architecture: bit-fields in struct particle: x:13, vx:3 (their ranges as seen): 389985.1 -> 381994.1 cycles per run
+trace: architecture: order struct particle hottest first: x (133120 accesses) leads: 389985.1 -> 389985.1 cycles per run
+trace: architecture: order struct particle by affinity: x with vx (accessed together 112640 times): 389985.1 -> 389985.1 cycles per run
+trace: architecture: split struct particle: 6 cold fields (24 bytes, accessed under 1/2 as often as the hottest) behind a pointer, their storage a parallel array of ps: 389985.1 -> 293887.3 cycles per run
+trace: architecture: narrow ucas_ps_x (4-byte elements) to short: its values stay in [-18, 2065]: 75913.9 -> 69097.9 cycles per run
+trace: architecture: narrow ucas_ps_vx (4-byte elements) to signed char: its values stay in [-2, 2]: 75913.9 -> 65689.9 cycles per run
+trace: architecture: narrow hist (4-byte elements) to unsigned char: its values stay in [0, 10]: 75913.9 -> 74530.7 cycles per run
+trace: architecture: pack: hist (256 elements of 4 bytes, values in [0, 10]) in 4 bits each, 128 bytes: 75913.9 -> 116757.4 cycles per run
+trace: architecture: narrow ucas_ps_x (4-byte elements) to short: its values stay in [-18, 2065]: 65689.9 -> 46069.4 cycles per run
+trace: architecture: narrow hist (4-byte elements) to unsigned char: its values stay in [0, 10]: 65689.9 -> 64306.7 cycles per run
+trace: architecture: pack: hist (256 elements of 4 bytes, values in [0, 10]) in 4 bits each, 128 bytes: 65689.9 -> 106533.4 cycles per run
+trace: architecture: narrow hist (4-byte elements) to unsigned char: its values stay in [0, 10]: 46069.4 -> 44686.2 cycles per run
+trace: architecture: pack: hist (256 elements of 4 bytes, values in [0, 10]) in 4 bits each, 128 bytes: 46069.4 -> 86912.9 cycles per run
+trace: architecture: pack: hist (256 elements of 1 bytes, values in [0, 10]) in 4 bits each, 128 bytes: 44686.2 -> 86912.9 cycles per run
   main: architecture rewrite (not applied: the macro rewrite is cheaper): soa: ps (an array of 2048 structs used field by field) as 8 arrays, one per field (validated over the contract); narrow ucas_ps_vx (4-byte elements) to signed char: its values stay in [-2, 2] (validated over the contract); narrow ucas_ps_x (4-byte elements) to short: its values stay in [-18, 2065] (validated over the contract); narrow hist (4-byte elements) to unsigned char: its values stay in [0, 10] (validated over the contract)
-    proof: each rewrite as stated, the whole program validated on all 10 inputs of the contract; cost 389997.9 -> 44634.9 cycles per run
+    proof: each rewrite as stated, the whole program validated on all 10 inputs of the contract; cost 389985.1 -> 44686.2 cycles per run
     changed lines (not applied):
       static short ucas_ps_x[2048];
       static int ucas_ps_y[2048];
@@ -1071,7 +991,7 @@ trace: architecture: pack: hist (256 elements of 1 bytes, values in [0, 10]) in 
       			ucas_ps_x[i] += ucas_ps_vx[i];
       		hist[ucas_ps_x[i] & 255]++;
   main (line 11): macro rewrite: 1 behaviour over 10 inputs
-    proof: exhaustive over the contract (all 10 inputs run through both programs: translation validation); cost 389997.9 -> 430.6 cycles per run
+    proof: exhaustive over the contract (all 10 inputs run through both programs: translation validation); cost 389985.1 -> 430.6 cycles per run
     e.g. argc = 2, argv[1] = "0": stdout "after 0 steps the fullest bucket holds 8\n"; return 0
 optimised C:
   /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
@@ -1111,77 +1031,55 @@ optimised C:
 c optimize: 2 functions, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v3
   keyword (line 8): not lowered: line 8: a parameter that is not an integer or a float (s)
   main (line 17): not lowered: line 17: a parameter that is not an integer or a float (argv)
-trace: architecture: dispatch: keyword rebuilt over the strings of length 2..2 in [97, 122] it was called with (exhaustive there), the original for any other: 1045.5 -> 1001.5 cycles per run
-  main: architecture rewrite: dispatch: keyword rebuilt over the strings of length 2..2 in [97, 122] it was called with (exhaustive there), the original for any other (exact for every input)
-    proof: each rewrite as stated, the whole program validated on all 676 inputs of the contract; cost 1045.5 -> 968.5 cycles per run
-  main (line 17): macro rewrite (not applied: not cheaper): 9 behaviours over 676 inputs, 1 table; the behaviour chosen by a table
-    proof: exhaustive over the contract (all 676 inputs run through both programs: translation validation); cost 1045.5 -> 1076.8 cycles per run
-    e.g. argc = 2, argv[1] = "aa": stdout "0 keywords\n"; return 0
-    code (not applied):
+trace: architecture: dispatch: keyword rebuilt over the strings of length 2..2 in [97, 122] it was called with (exhaustive there), the original for any other: 1249.1 -> 1004.0 cycles per run
+  main: architecture rewrite (not applied: the macro rewrite is cheaper): dispatch: keyword rebuilt over the strings of length 2..2 in [97, 122] it was called with (exhaustive there), the original for any other (exact for every input)
+    proof: each rewrite as stated, the whole program validated on all 676 inputs of the contract; cost 1249.1 -> 971.0 cycles per run
+    changed lines (not applied):
+      #ifndef UCAS_MACRO_INBOX
+      #define UCAS_MACRO_INBOX
+      static int ucas_m_inbox(const char *s, int lmin, int lmax, int clo, int chi)
+      	int n = 0;
+      	for (; s[n]; n++)
+      		if (n >= lmax || (unsigned char)s[n] < clo || (unsigned char)s[n] > chi)
+      			return 0;
+      	return n >= lmin;
+      #endif
+      static int ucas_orig_keyword(const char *s)
       #ifndef UCAS_MACRO_HELPERS
       #define UCAS_MACRO_HELPERS
       static long ucas_m_slen(const char *s) { long n = 0; while (s[n]) n++; return n; }
       static long ucas_m_sdec(const char *s) { long v = 0; int g = *s == '-'; s += g; while (*s) v = v * 10 + (*s++ - '0'); return g ? -v : v; }
       static long ucas_m_sidx(const char *s, long lmin, long r, int clo)
-      {
       	long n = ucas_m_slen(s), b = 0, p = 1, ix = 0, k;
       	for (k = 0; k < n; k++) { if (k >= lmin) b += p; p *= r; }
       	for (k = n - 1; k >= 0; k--) ix = ix * r + ((unsigned char)s[k] - clo);
       	return b + ix;
-      }
       static long ucas_m_streq(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
       static long ucas_m_sch(const char *s, int k) { int j; for (j = 0; j < k; j++) if (!s[j]) return -1; return s[k] ? (unsigned char)s[k] : -1; }
       #endif
-      static const unsigned char ucas0_t0[676] = {
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0,
-      	3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0,
-      	3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3,
-      	0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0, 3, 0, 0, 6, 0, 0, 0, 0, 3, 0, 0, 0,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 3, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      	0, 0, 0, 0
-      };
-      int main(int argc, char **argv)
-      ...
+      static const signed char ucas0_t0[676] = {
+      	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 0, -1, -1, -1, -1, -1,
+      	10, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  main (line 17): macro rewrite: 9 behaviours over 676 inputs, 1 table; the behaviour chosen by a table
+    proof: exhaustive over the contract (all 676 inputs run through both programs: translation validation); cost 1249.1 -> 879.7 cycles per run
+    e.g. argc = 2, argv[1] = "aa": stdout "0 keywords\n"; return 0
 optimised C:
   /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
-  #include <stdint.h>
   #include <stdio.h>
   #include <string.h>
   
@@ -1189,18 +1087,7 @@ optimised C:
   static const char *const kw[] = { "if", "do", "or", "in", "is", "as", "at",
       "by", "to", "on", "of", "up" };
   
-  #ifndef UCAS_MACRO_INBOX
-  #define UCAS_MACRO_INBOX
-  static int ucas_m_inbox(const char *s, int lmin, int lmax, int clo, int chi)
-  {
-  	int n = 0;
-  	for (; s[n]; n++)
-  		if (n >= lmax || (unsigned char)s[n] < clo || (unsigned char)s[n] > chi)
-  			return 0;
-  	return n >= lmin;
-  }
-  #endif
-  static int ucas_orig_keyword(const char *s)
+  static int keyword(const char *s)
   {
   	int k;
   	for (k = 0; k < 12; k++)
@@ -1208,9 +1095,10 @@ optimised C:
   			return k;
   	return -1;
   }
+  
   #ifndef UCAS_MACRO_HELPERS
   #define UCAS_MACRO_HELPERS
-  static long ucas_m_slen(const char *s) { long n = 0; n += strlen((const char *)s + n); return n; }
+  static long ucas_m_slen(const char *s) { long n = 0; while (s[n]) n++; return n; }
   static long ucas_m_sdec(const char *s) { long v = 0; int g = *s == '-'; s += g; while (*s) v = v * 10 + (*s++ - '0'); return g ? -v : v; }
   static long ucas_m_sidx(const char *s, long lmin, long r, int clo)
   {
@@ -1222,81 +1110,102 @@ optimised C:
   static long ucas_m_streq(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
   static long ucas_m_sch(const char *s, int k) { int j; for (j = 0; j < k; j++) if (!s[j]) return -1; return s[k] ? (unsigned char)s[k] : -1; }
   #endif
-  static const signed char ucas0_t0[676] = {
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 0, -1, -1, -1, -1, -1,
-  	10, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 3, -1, -1, -1, -1, -1,
-  	9, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 8,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 11, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, 2, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, 5, -1, -1, -1, -1, -1, -1, -1, 4, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 6, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, 7, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  	-1, -1, -1, -1
+  static const unsigned char ucas0_t0[676] = {
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0,
+  	3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0,
+  	3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3,
+  	0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 3, 0, 0, 6, 0, 0, 0, 0, 3, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 3, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  	0, 0, 0, 0
   };
-  static int ucas_syn_keyword(const char *s)
-  {
-  	/* ucas macro rewrite: 676 inputs, 1 behaviour; see the report */
-  	long ucas_f2 = ucas_m_sidx(s, 2, 26, 97);
-  	long ucas_f16 = ucas_m_streq(s, "up");
-  	return (int)(long)ucas0_t0[ucas_f2 - 0L];
-  }
-  
-  static int keyword(const char *s)
-  {
-  	if (ucas_m_inbox(s, 2, 2, 97, 122))
-  		return ucas_syn_keyword(s);
-  	return ucas_orig_keyword(s);
-  }
-  
   int main(int argc, char **argv)
   {
-  	int k, hits = 0;
-  	for (k = 1; k < argc; k++)
-  		if (keyword(argv[k]) >= 0)
-  			hits++;
-  	printf("%d keyword%s\n", hits, hits == 1 ? "" : "s");
-  	return 0;
+  	/* ucas macro rewrite: 676 inputs, 9 behaviours; see the report */
+  	long ucas_f3 = (argc > 1 ? ucas_m_sidx(argv[1], 2, 26, 97) : 0L);
+  	long ucas_f17 = (argc > 1 ? ucas_m_streq(argv[1], "up") : 0L);
+  	switch ((int)(long)ucas0_t0[ucas_f3 - 0L]) {
+  	case 0: {
+  	fputs("0 keywords\n", stdout);
+  	return (int)0L;
+  	}
+  	case 1: {
+  	fputs("0 keywords\n", stdout);
+  	return (int)0L;
+  	}
+  	case 2: {
+  	fputs("0 keywords\n", stdout);
+  	return (int)0L;
+  	}
+  	case 3: {
+  	fputs("1 keyword\n", stdout);
+  	return (int)0L;
+  	}
+  	case 4: {
+  	fputs("0 keywords\n", stdout);
+  	return (int)0L;
+  	}
+  	case 5: {
+  	fputs("1 keyword\n", stdout);
+  	return (int)0L;
+  	}
+  	case 6: {
+  	fputs("0 keywords\n", stdout);
+  	return (int)0L;
+  	}
+  	case 7: {
+  	fputs("0 keywords\n", stdout);
+  	return (int)0L;
+  	}
+  	default: {
+  	fputs("0 keywords\n", stdout);
+  	return (int)0L;
+  	}
+  	}
   }
+  
 > c optimize cfront/macro10.c nofile contract cfront/macro10.ucm macro
 c optimize: 2 functions, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v3
   scale (line 7): no cheaper form: lowered: 2 inputs, cost 4.0
   main (line 12): not lowered: line 12: a parameter that is not an integer or a float (argv)
   main: architecture rewrite (not applied: tested, not proved; approx applies it): hoist strlen(buf) out of the loop at line 18 (it returned the same value all through each run of the loop) (tested on the sample); stack: the malloc of 64 bytes at line 15 becomes a buffer of main (its objects never outlive it) (tested on the sample)
-    proof: each rewrite as stated, the whole program tested on 8192 inputs sampled from the contract's infinitely many inputs (floats) (not exhaustive: approx applies it); cost 828.4 -> 604.0 cycles per run
+    proof: each rewrite as stated, the whole program tested on 8192 inputs sampled from the contract's infinitely many inputs (floats) (not exhaustive: approx applies it); cost 1024.4 -> 887.1 cycles per run
     changed lines (not applied):
       	union { long double ucas_a; void *ucas_p; unsigned char ucas_b[64]; } ucas_hs0;
       	char *buf = ((void *)ucas_hs0.ucas_b);
@@ -1335,7 +1244,7 @@ c optimize: 2 functions, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v
   scale (line 7): no cheaper form: lowered: 2 inputs, cost 4.0
   main (line 12): not lowered: line 12: a parameter that is not an integer or a float (argv)
   main: architecture rewrite: hoist strlen(buf) out of the loop at line 18 (it returned the same value all through each run of the loop) (tested on the sample); stack: the malloc of 64 bytes at line 15 becomes a buffer of main (its objects never outlive it) (tested on the sample)
-    proof: each rewrite as stated, the whole program tested on 8192 inputs sampled from the contract's infinitely many inputs (floats) (not exhaustive: approx applies it); cost 828.4 -> 604.0 cycles per run
+    proof: each rewrite as stated, the whole program tested on 8192 inputs sampled from the contract's infinitely many inputs (floats) (not exhaustive: approx applies it); cost 1024.4 -> 887.1 cycles per run
   macro rewrite of main: not done: more than 64 kinds of behaviour (the traces' shapes)
 optimised C:
   /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
@@ -1422,49 +1331,49 @@ optimised C:
   trace:   parity of i, 0 at 0 (cost 5.0): differs on a sample
 c optimize: 1 function, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v3
   main (line 15): not lowered: line 15: a parameter that is not an integer or a float (argv)
-trace: architecture: soa: r (an array of 4096 structs used field by field) as 6 arrays, one per field: 1151497.5 -> 705073.0 cycles per run
-trace: architecture: narrow the fields of struct rec: unsigned short id in [0, 4095], unsigned char kind in [0, 3], unsigned char color in [0, 6], unsigned char alive in [0, 1], unsigned char hits in [0, 9]: 1151497.5 -> 1070601.5 cycles per run
-trace: architecture: bit-fields in struct rec: id:12, kind:2, color:3, alive:1, hits:4 (their ranges as seen): 1151497.5 -> 1075723.5 cycles per run
-trace: architecture: order struct rec hottest first: alive (225280 accesses) leads: 1151497.5 -> 1151542.5 cycles per run
-trace: architecture: order struct rec by affinity: alive with kind (accessed together 163810 times): 1151497.5 -> 1151542.5 cycles per run
-trace: architecture: split struct rec: 3 cold fields (16 bytes, accessed under 1/2 as often as the hottest) behind a pointer, their storage a parallel array of r: 1151497.5 -> 1315448.5 cycles per run
-trace: architecture: narrow ucas_r_id (4-byte elements) to unsigned short: its values stay in [0, 4095]: 705073.0 -> 691505.0 cycles per run
-trace: architecture: narrow ucas_r_kind (4-byte elements) to unsigned char: its values stay in [0, 3]: 705073.0 -> 666159.4 cycles per run
-trace: architecture: pack: ucas_r_kind (4096 elements of 4 bytes, values in [0, 3]) in 2 bits each, 1024 bytes: 705073.0 -> 1042911.0 cycles per run
-trace: architecture: narrow ucas_r_color (4-byte elements) to unsigned char: its values stay in [0, 6]: 705073.0 -> 684721.0 cycles per run
-trace: architecture: pack: ucas_r_color (4096 elements of 4 bytes, values in [0, 6]) in 4 bits each, 2048 bytes: 705073.0 -> 1042054.7 cycles per run
-trace: architecture: narrow ucas_r_alive (4-byte elements) to unsigned char: its values stay in [0, 1]: 705073.0 -> 666159.4 cycles per run
-trace: architecture: pack: ucas_r_alive (4096 elements of 4 bytes, values in [0, 1]) in 1 bit each, 512 bytes: 705073.0 -> 1057221.8 cycles per run
-trace: architecture: narrow ucas_r_hits (4-byte elements) to unsigned char: its values stay in [0, 9]: 705073.0 -> 669069.0 cycles per run
-trace: architecture: pack: ucas_r_hits (4096 elements of 4 bytes, values in [0, 9]) in 4 bits each, 2048 bytes: 705073.0 -> 1095695.9 cycles per run
-trace: architecture: narrow ucas_r_id (4-byte elements) to unsigned short: its values stay in [0, 4095]: 666159.4 -> 652591.4 cycles per run
-trace: architecture: pack: ucas_r_kind (4096 elements of 1 bytes, values in [0, 3]) in 2 bits each, 1024 bytes: 666159.4 -> 1042911.0 cycles per run
-trace: architecture: narrow ucas_r_color (4-byte elements) to unsigned char: its values stay in [0, 6]: 666159.4 -> 645807.4 cycles per run
-trace: architecture: pack: ucas_r_color (4096 elements of 4 bytes, values in [0, 6]) in 4 bits each, 2048 bytes: 666159.4 -> 1003673.9 cycles per run
-trace: architecture: narrow ucas_r_alive (4-byte elements) to unsigned char: its values stay in [0, 1]: 666159.4 -> 630971.8 cycles per run
-trace: architecture: pack: ucas_r_alive (4096 elements of 4 bytes, values in [0, 1]) in 1 bit each, 512 bytes: 666159.4 -> 1032025.1 cycles per run
-trace: architecture: narrow ucas_r_hits (4-byte elements) to unsigned char: its values stay in [0, 9]: 666159.4 -> 628737.0 cycles per run
-trace: architecture: pack: ucas_r_hits (4096 elements of 4 bytes, values in [0, 9]) in 4 bits each, 2048 bytes: 666159.4 -> 1064705.9 cycles per run
-trace: architecture: narrow ucas_r_id (4-byte elements) to unsigned short: its values stay in [0, 4095]: 628737.0 -> 615169.0 cycles per run
-trace: architecture: pack: ucas_r_kind (4096 elements of 1 bytes, values in [0, 3]) in 2 bits each, 1024 bytes: 628737.0 -> 1015162.2 cycles per run
-trace: architecture: narrow ucas_r_color (4-byte elements) to unsigned char: its values stay in [0, 6]: 628737.0 -> 608295.7 cycles per run
-trace: architecture: pack: ucas_r_color (4096 elements of 4 bytes, values in [0, 6]) in 4 bits each, 2048 bytes: 628737.0 -> 966909.4 cycles per run
-trace: architecture: narrow ucas_r_alive (4-byte elements) to unsigned char: its values stay in [0, 1]: 628737.0 -> 606639.7 cycles per run
-trace: architecture: pack: ucas_r_alive (4096 elements of 4 bytes, values in [0, 1]) in 1 bit each, 512 bytes: 628737.0 -> 1008432.3 cycles per run
-trace: architecture: pack: ucas_r_hits (4096 elements of 1 bytes, values in [0, 9]) in 4 bits each, 2048 bytes: 628737.0 -> 1064705.9 cycles per run
-trace: architecture: narrow ucas_r_id (4-byte elements) to unsigned short: its values stay in [0, 4095]: 606639.7 -> 593005.2 cycles per run
-trace: architecture: pack: ucas_r_kind (4096 elements of 1 bytes, values in [0, 3]) in 2 bits each, 1024 bytes: 606639.7 -> 993901.9 cycles per run
-trace: architecture: narrow ucas_r_color (4-byte elements) to unsigned char: its values stay in [0, 6]: 606639.7 -> 586077.9 cycles per run
-trace: architecture: pack: ucas_r_color (4096 elements of 4 bytes, values in [0, 6]) in 4 bits each, 2048 bytes: 606639.7 -> 945090.4 cycles per run
-trace: architecture: pack: ucas_r_alive (4096 elements of 1 bytes, values in [0, 1]) in 1 bit each, 512 bytes: 606639.7 -> 1008432.3 cycles per run
-trace: architecture: pack: ucas_r_hits (4096 elements of 1 bytes, values in [0, 9]) in 4 bits each, 2048 bytes: 606639.7 -> 1043334.9 cycles per run
-trace: architecture: narrow ucas_r_id (4-byte elements) to unsigned short: its values stay in [0, 4095]: 586077.9 -> 572277.2 cycles per run
-trace: architecture: pack: ucas_r_kind (4096 elements of 1 bytes, values in [0, 3]) in 2 bits each, 1024 bytes: 586077.9 -> 973806.0 cycles per run
-trace: architecture: pack: ucas_r_color (4096 elements of 1 bytes, values in [0, 6]) in 4 bits each, 2048 bytes: 586077.9 -> 945090.4 cycles per run
-trace: architecture: pack: ucas_r_alive (4096 elements of 1 bytes, values in [0, 1]) in 1 bit each, 512 bytes: 586077.9 -> 988510.2 cycles per run
-trace: architecture: pack: ucas_r_hits (4096 elements of 1 bytes, values in [0, 9]) in 4 bits each, 2048 bytes: 586077.9 -> 1023398.9 cycles per run
+trace: architecture: soa: r (an array of 4096 structs used field by field) as 6 arrays, one per field: 1151552.5 -> 705093.0 cycles per run
+trace: architecture: narrow the fields of struct rec: unsigned short id in [0, 4095], unsigned char kind in [0, 3], unsigned char color in [0, 6], unsigned char alive in [0, 1], unsigned char hits in [0, 9]: 1151552.5 -> 1070656.5 cycles per run
+trace: architecture: bit-fields in struct rec: id:12, kind:2, color:3, alive:1, hits:4 (their ranges as seen): 1151552.5 -> 1075778.5 cycles per run
+trace: architecture: order struct rec hottest first: alive (225280 accesses) leads: 1151552.5 -> 1151552.5 cycles per run
+trace: architecture: order struct rec by affinity: alive with kind (accessed together 163810 times): 1151552.5 -> 1151552.5 cycles per run
+trace: architecture: split struct rec: 3 cold fields (16 bytes, accessed under 1/2 as often as the hottest) behind a pointer, their storage a parallel array of r: 1151552.5 -> 1315448.5 cycles per run
+trace: architecture: narrow ucas_r_id (4-byte elements) to unsigned short: its values stay in [0, 4095]: 705093.0 -> 691525.0 cycles per run
+trace: architecture: narrow ucas_r_kind (4-byte elements) to unsigned char: its values stay in [0, 3]: 705093.0 -> 666179.4 cycles per run
+trace: architecture: pack: ucas_r_kind (4096 elements of 4 bytes, values in [0, 3]) in 2 bits each, 1024 bytes: 705093.0 -> 1042801.1 cycles per run
+trace: architecture: narrow ucas_r_color (4-byte elements) to unsigned char: its values stay in [0, 6]: 705093.0 -> 684741.0 cycles per run
+trace: architecture: pack: ucas_r_color (4096 elements of 4 bytes, values in [0, 6]) in 4 bits each, 2048 bytes: 705093.0 -> 1041869.7 cycles per run
+trace: architecture: narrow ucas_r_alive (4-byte elements) to unsigned char: its values stay in [0, 1]: 705093.0 -> 668948.3 cycles per run
+trace: architecture: pack: ucas_r_alive (4096 elements of 4 bytes, values in [0, 1]) in 1 bit each, 512 bytes: 705093.0 -> 1056770.0 cycles per run
+trace: architecture: narrow ucas_r_hits (4-byte elements) to unsigned char: its values stay in [0, 9]: 705093.0 -> 669089.0 cycles per run
+trace: architecture: pack: ucas_r_hits (4096 elements of 4 bytes, values in [0, 9]) in 4 bits each, 2048 bytes: 705093.0 -> 1095658.9 cycles per run
+trace: architecture: narrow ucas_r_id (4-byte elements) to unsigned short: its values stay in [0, 4095]: 666179.4 -> 652611.4 cycles per run
+trace: architecture: pack: ucas_r_kind (4096 elements of 1 bytes, values in [0, 3]) in 2 bits each, 1024 bytes: 666179.4 -> 1042801.1 cycles per run
+trace: architecture: narrow ucas_r_color (4-byte elements) to unsigned char: its values stay in [0, 6]: 666179.4 -> 645827.4 cycles per run
+trace: architecture: pack: ucas_r_color (4096 elements of 4 bytes, values in [0, 6]) in 4 bits each, 2048 bytes: 666179.4 -> 1003488.9 cycles per run
+trace: architecture: narrow ucas_r_alive (4-byte elements) to unsigned char: its values stay in [0, 1]: 666179.4 -> 630991.8 cycles per run
+trace: architecture: pack: ucas_r_alive (4096 elements of 4 bytes, values in [0, 1]) in 1 bit each, 512 bytes: 666179.4 -> 1031829.8 cycles per run
+trace: architecture: narrow ucas_r_hits (4-byte elements) to unsigned char: its values stay in [0, 9]: 666179.4 -> 628757.0 cycles per run
+trace: architecture: pack: ucas_r_hits (4096 elements of 4 bytes, values in [0, 9]) in 4 bits each, 2048 bytes: 666179.4 -> 1064695.9 cycles per run
+trace: architecture: narrow ucas_r_id (4-byte elements) to unsigned short: its values stay in [0, 4095]: 628757.0 -> 615189.0 cycles per run
+trace: architecture: pack: ucas_r_kind (4096 elements of 1 bytes, values in [0, 3]) in 2 bits each, 1024 bytes: 628757.0 -> 1014986.2 cycles per run
+trace: architecture: narrow ucas_r_color (4-byte elements) to unsigned char: its values stay in [0, 6]: 628757.0 -> 608315.7 cycles per run
+trace: architecture: pack: ucas_r_color (4096 elements of 4 bytes, values in [0, 6]) in 4 bits each, 2048 bytes: 628757.0 -> 966716.8 cycles per run
+trace: architecture: narrow ucas_r_alive (4-byte elements) to unsigned char: its values stay in [0, 1]: 628757.0 -> 606659.7 cycles per run
+trace: architecture: pack: ucas_r_alive (4096 elements of 4 bytes, values in [0, 1]) in 1 bit each, 512 bytes: 628757.0 -> 1008226.5 cycles per run
+trace: architecture: pack: ucas_r_hits (4096 elements of 1 bytes, values in [0, 9]) in 4 bits each, 2048 bytes: 628757.0 -> 1064695.9 cycles per run
+trace: architecture: narrow ucas_r_id (4-byte elements) to unsigned short: its values stay in [0, 4095]: 606659.7 -> 593023.8 cycles per run
+trace: architecture: pack: ucas_r_kind (4096 elements of 1 bytes, values in [0, 3]) in 2 bits each, 1024 bytes: 606659.7 -> 993725.9 cycles per run
+trace: architecture: narrow ucas_r_color (4-byte elements) to unsigned char: its values stay in [0, 6]: 606659.7 -> 586087.5 cycles per run
+trace: architecture: pack: ucas_r_color (4096 elements of 4 bytes, values in [0, 6]) in 4 bits each, 2048 bytes: 606659.7 -> 944923.4 cycles per run
+trace: architecture: pack: ucas_r_alive (4096 elements of 1 bytes, values in [0, 1]) in 1 bit each, 512 bytes: 606659.7 -> 1008226.5 cycles per run
+trace: architecture: pack: ucas_r_hits (4096 elements of 1 bytes, values in [0, 9]) in 4 bits each, 2048 bytes: 606659.7 -> 1043325.9 cycles per run
+trace: architecture: narrow ucas_r_id (4-byte elements) to unsigned short: its values stay in [0, 4095]: 586087.5 -> 572277.9 cycles per run
+trace: architecture: pack: ucas_r_kind (4096 elements of 1 bytes, values in [0, 3]) in 2 bits each, 1024 bytes: 586087.5 -> 973630.0 cycles per run
+trace: architecture: pack: ucas_r_color (4096 elements of 1 bytes, values in [0, 6]) in 4 bits each, 2048 bytes: 586087.5 -> 944923.4 cycles per run
+trace: architecture: pack: ucas_r_alive (4096 elements of 1 bytes, values in [0, 1]) in 1 bit each, 512 bytes: 586087.5 -> 988323.8 cycles per run
+trace: architecture: pack: ucas_r_hits (4096 elements of 1 bytes, values in [0, 9]) in 4 bits each, 2048 bytes: 586087.5 -> 1023388.9 cycles per run
   main: architecture rewrite (not applied: the macro rewrite is cheaper): soa: r (an array of 4096 structs used field by field) as 6 arrays, one per field (validated over the contract); narrow ucas_r_kind (4-byte elements) to unsigned char: its values stay in [0, 3] (validated over the contract); narrow ucas_r_hits (4-byte elements) to unsigned char: its values stay in [0, 9] (validated over the contract); narrow ucas_r_alive (4-byte elements) to unsigned char: its values stay in [0, 1] (validated over the contract); narrow ucas_r_color (4-byte elements) to unsigned char: its values stay in [0, 6] (validated over the contract); narrow ucas_r_id (4-byte elements) to unsigned short: its values stay in [0, 4095] (validated over the contract)
-    proof: each rewrite as stated, the whole program validated on all 10 inputs of the contract; cost 1151497.5 -> 572277.2 cycles per run
+    proof: each rewrite as stated, the whole program validated on all 10 inputs of the contract; cost 1151552.5 -> 572277.9 cycles per run
     changed lines (not applied):
       static unsigned short ucas_r_id[4096];
       static unsigned char ucas_r_kind[4096];
@@ -1482,7 +1391,7 @@ trace: architecture: pack: ucas_r_hits (4096 elements of 1 bytes, values in [0, 
       				ucas_r_hits[i]++;
       		total += ucas_r_hits[i];
   main (line 15): macro rewrite: 4 behaviours over 10 inputs; the behaviour chosen by a decision tree
-    proof: exhaustive over the contract (all 10 inputs run through both programs: translation validation); cost 1151497.5 -> 608.3 cycles per run
+    proof: exhaustive over the contract (all 10 inputs run through both programs: translation validation); cost 1151552.5 -> 606.9 cycles per run
     e.g. argc = 2, argv[1] = "0": stdout "0 hits over 0 passes\n"; return 0
 optimised C:
   /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
@@ -1616,10 +1525,10 @@ c optimize: 2 functions, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v
 trace: architecture: narrow the fields of struct node: unsigned short next in [0, 2047]: 464138.2 -> 464138.2 cycles per run
 trace: architecture: order struct node hottest first: key (63432 accesses) leads: 464138.2 -> 363426.7 cycles per run
 trace: architecture: order struct node by affinity: key with next (accessed together 63432 times): 464138.2 -> 363426.7 cycles per run
-trace: architecture: split struct node: 1 cold field (72 bytes, accessed under 1/2 as often as the hottest) behind a pointer, their storage a parallel array of nodes: 464138.2 -> 212248.0 cycles per run
-trace: architecture: narrow the fields of struct node: unsigned short next in [0, 2047]: 212248.0 -> 212248.0 cycles per run
+trace: architecture: split struct node: 1 cold field (72 bytes, accessed under 1/2 as often as the hottest) behind a pointer, their storage a parallel array of nodes: 464138.2 -> 212643.6 cycles per run
+trace: architecture: narrow the fields of struct node: unsigned short next in [0, 2047]: 212643.6 -> 212643.6 cycles per run
   main: architecture rewrite (not applied: the macro rewrite is cheaper): split struct node: 1 cold field (72 bytes, accessed under 1/2 as often as the hottest) behind a pointer, their storage a parallel array of nodes (validated over the contract)
-    proof: each rewrite as stated, the whole program validated on all 9 inputs of the contract; cost 464138.2 -> 212248.0 cycles per run
+    proof: each rewrite as stated, the whole program validated on all 9 inputs of the contract; cost 464138.2 -> 212643.6 cycles per run
     changed lines (not applied):
       struct ucas_cold_node {
       	unsigned int pad[18];
@@ -1768,29 +1677,29 @@ c optimize: 2 functions, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v
   score (line 13): not lowered: line 13: a parameter that is not an integer or a float (s)
   main (line 24): not lowered: line 24: a parameter that is not an integer or a float (argv)
   main (line 31): not vectorised: a reduction that is not acc op g (op + - ^ | & min max)
-trace: architecture: pack: composite (8192 elements of 1 bytes, values in [0, 1]) in 1 bit each, 1024 bytes: 57112.7 -> 148076.3 cycles per run
-trace: architecture: soa: pts (an array of 256 structs used field by field) as 3 arrays, one per field: 57112.7 -> 53188.0 cycles per run
-trace: architecture: narrow the fields of struct pt: unsigned char x in [0, 7], unsigned char y in [0, 8], unsigned char w in [0, 15]: 57112.7 -> 53406.4 cycles per run
-trace: architecture: bit-fields in struct pt: x:3, y:4, w:4 (their ranges as seen): 57112.7 -> 54004.7 cycles per run
-trace: architecture: order struct pt hottest first: w (2340 accesses) leads: 57112.7 -> 57112.7 cycles per run
-trace: architecture: order struct pt by affinity: w with x (accessed together 2356 times): 57112.7 -> 57112.7 cycles per run
-trace: architecture: dispatch: score rebuilt over the strings of length 1..1 in [49, 57] and the integer ranges it was called with (exhaustive there), the original for any other: 57112.7 -> 63192.2 cycles per run
-trace: architecture: pack: composite (8192 elements of 1 bytes, values in [0, 1]) in 1 bit each, 1024 bytes: 53188.0 -> 144151.6 cycles per run
-trace: architecture: narrow ucas_pts_w (4-byte elements) to unsigned char: its values stay in [0, 15]: 53188.0 -> 51910.4 cycles per run
-trace: architecture: narrow ucas_pts_x (4-byte elements) to unsigned char: its values stay in [0, 7]: 53188.0 -> 51910.1 cycles per run
-trace: architecture: narrow ucas_pts_y (4-byte elements) to unsigned char: its values stay in [0, 8]: 53188.0 -> 51910.1 cycles per run
-trace: architecture: dispatch: score rebuilt over the strings of length 1..1 in [49, 57] and the integer ranges it was called with (exhaustive there), the original for any other: 53188.0 -> 59267.6 cycles per run
-trace: architecture: pack: composite (8192 elements of 1 bytes, values in [0, 1]) in 1 bit each, 1024 bytes: 51910.4 -> 142874.0 cycles per run
-trace: architecture: narrow ucas_pts_x (4-byte elements) to unsigned char: its values stay in [0, 7]: 51910.4 -> 50632.5 cycles per run
-trace: architecture: narrow ucas_pts_y (4-byte elements) to unsigned char: its values stay in [0, 8]: 51910.4 -> 50632.5 cycles per run
-trace: architecture: dispatch: score rebuilt over the strings of length 1..1 in [49, 57] and the integer ranges it was called with (exhaustive there), the original for any other: 51910.4 -> 57990.0 cycles per run
-trace: architecture: pack: composite (8192 elements of 1 bytes, values in [0, 1]) in 1 bit each, 1024 bytes: 50632.5 -> 141596.1 cycles per run
-trace: architecture: narrow ucas_pts_y (4-byte elements) to unsigned char: its values stay in [0, 8]: 50632.5 -> 48920.4 cycles per run
-trace: architecture: dispatch: score rebuilt over the strings of length 1..1 in [49, 57] and the integer ranges it was called with (exhaustive there), the original for any other: 50632.5 -> 56712.0 cycles per run
-trace: architecture: pack: composite (8192 elements of 1 bytes, values in [0, 1]) in 1 bit each, 1024 bytes: 48920.4 -> 139884.0 cycles per run
-trace: architecture: dispatch: score rebuilt over the strings of length 1..1 in [49, 57] and the integer ranges it was called with (exhaustive there), the original for any other: 48920.4 -> 55000.0 cycles per run
+trace: architecture: pack: composite (8192 elements of 1 bytes, values in [0, 1]) in 1 bit each, 1024 bytes: 57360.3 -> 148080.3 cycles per run
+trace: architecture: soa: pts (an array of 256 structs used field by field) as 3 arrays, one per field: 57360.3 -> 53445.6 cycles per run
+trace: architecture: narrow the fields of struct pt: unsigned char x in [0, 7], unsigned char y in [0, 8], unsigned char w in [0, 15]: 57360.3 -> 53654.0 cycles per run
+trace: architecture: bit-fields in struct pt: x:3, y:4, w:4 (their ranges as seen): 57360.3 -> 54252.3 cycles per run
+trace: architecture: order struct pt hottest first: w (2340 accesses) leads: 57360.3 -> 57360.3 cycles per run
+trace: architecture: order struct pt by affinity: w with x (accessed together 2356 times): 57360.3 -> 57360.3 cycles per run
+trace: architecture: dispatch: score rebuilt over the strings of length 1..1 in [49, 57] and the integer ranges it was called with (exhaustive there), the original for any other: 57360.3 -> 63439.8 cycles per run
+trace: architecture: pack: composite (8192 elements of 1 bytes, values in [0, 1]) in 1 bit each, 1024 bytes: 53445.6 -> 144165.6 cycles per run
+trace: architecture: narrow ucas_pts_w (4-byte elements) to unsigned char: its values stay in [0, 15]: 53445.6 -> 52168.0 cycles per run
+trace: architecture: narrow ucas_pts_x (4-byte elements) to unsigned char: its values stay in [0, 7]: 53445.6 -> 52167.7 cycles per run
+trace: architecture: narrow ucas_pts_y (4-byte elements) to unsigned char: its values stay in [0, 8]: 53445.6 -> 52167.7 cycles per run
+trace: architecture: dispatch: score rebuilt over the strings of length 1..1 in [49, 57] and the integer ranges it was called with (exhaustive there), the original for any other: 53445.6 -> 59525.2 cycles per run
+trace: architecture: pack: composite (8192 elements of 1 bytes, values in [0, 1]) in 1 bit each, 1024 bytes: 52168.0 -> 142888.0 cycles per run
+trace: architecture: narrow ucas_pts_x (4-byte elements) to unsigned char: its values stay in [0, 7]: 52168.0 -> 50890.1 cycles per run
+trace: architecture: narrow ucas_pts_y (4-byte elements) to unsigned char: its values stay in [0, 8]: 52168.0 -> 50890.1 cycles per run
+trace: architecture: dispatch: score rebuilt over the strings of length 1..1 in [49, 57] and the integer ranges it was called with (exhaustive there), the original for any other: 52168.0 -> 58247.6 cycles per run
+trace: architecture: pack: composite (8192 elements of 1 bytes, values in [0, 1]) in 1 bit each, 1024 bytes: 50890.1 -> 141610.1 cycles per run
+trace: architecture: narrow ucas_pts_y (4-byte elements) to unsigned char: its values stay in [0, 8]: 50890.1 -> 49178.0 cycles per run
+trace: architecture: dispatch: score rebuilt over the strings of length 1..1 in [49, 57] and the integer ranges it was called with (exhaustive there), the original for any other: 50890.1 -> 56969.6 cycles per run
+trace: architecture: pack: composite (8192 elements of 1 bytes, values in [0, 1]) in 1 bit each, 1024 bytes: 49178.0 -> 139898.0 cycles per run
+trace: architecture: dispatch: score rebuilt over the strings of length 1..1 in [49, 57] and the integer ranges it was called with (exhaustive there), the original for any other: 49178.0 -> 55257.6 cycles per run
   main: architecture rewrite (not applied: the macro rewrite is cheaper): soa: pts (an array of 256 structs used field by field) as 3 arrays, one per field (validated over the contract); narrow ucas_pts_w (4-byte elements) to unsigned char: its values stay in [0, 15] (validated over the contract); narrow ucas_pts_x (4-byte elements) to unsigned char: its values stay in [0, 7] (validated over the contract); narrow ucas_pts_y (4-byte elements) to unsigned char: its values stay in [0, 8] (validated over the contract)
-    proof: each rewrite as stated, the whole program validated on all 9 inputs of the contract; cost 57112.7 -> 48920.4 cycles per run
+    proof: each rewrite as stated, the whole program validated on all 9 inputs of the contract; cost 57360.3 -> 49178.0 cycles per run
     changed lines (not applied):
       static unsigned char ucas_pts_x[256] = { 1, 4, 7 };
       static unsigned char ucas_pts_y[256] = { 2, 5, 8 };
@@ -1799,7 +1708,7 @@ trace: architecture: dispatch: score rebuilt over the strings of length 1..1 in 
       	printf("%d primes below %d; %d %d; score %d\n", primes, n, ucas_pts_w[0],
       	    ucas_pts_w[2], sc);
   main (line 24): macro rewrite: 1 behaviour over 9 inputs
-    proof: exhaustive over the contract (all 9 inputs run through both programs: translation validation); cost 57112.7 -> 743.1 cycles per run
+    proof: exhaustive over the contract (all 9 inputs run through both programs: translation validation); cost 57360.3 -> 753.1 cycles per run
     e.g. argc = 2, argv[1] = "1": stdout "139 primes below 800; 6 15; score 96\n"; return 0
 optimised C:
   /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
@@ -1906,10 +1815,10 @@ optimised C:
 c optimize: 1 function, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v3
   main (line 7): not lowered: line 7: a parameter that is not an integer or a float (argv)
   main (line 14): not vectorised: a reduction that is not acc op g (op + - ^ | & min max)
-trace: architecture: pack: composite (1200000 elements of 1 bytes, values in [0, 1]) in 1 bit each, 150000 bytes: 23063161.8 -> 41265848.8 cycles per run
+trace: architecture: pack: composite (1200000 elements of 1 bytes, values in [0, 1]) in 1 bit each, 150000 bytes: 23063789.5 -> 41265340.8 cycles per run
 trace: architecture rewrites of main: no architecture rewrite pays
   main (line 7): macro rewrite: 2 behaviours over 2 inputs; the behaviour chosen by affine
-    proof: exhaustive over the contract (all 2 inputs run through both programs: translation validation); cost 23063161.8 -> 561.5 cycles per run
+    proof: exhaustive over the contract (all 2 inputs run through both programs: translation validation); cost 23063789.5 -> 561.5 cycles per run
     e.g. argc = 2, argv[1] = "2": stdout "63951 primes below 800000\n"; return 0
 optimised C:
   /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
@@ -2083,15 +1992,15 @@ c optimize: 1 function, 1 rewrite proved (0 exhaustive, 1 by SAT) for x86-64-v3
       		busiest = cf_rn0;
       	}
       }
-trace: architecture: pack: state (65536 elements of 1 bytes, values in [0, 3]) in 2 bits each, 16384 bytes: 1860946.6 -> 8964258.9 cycles per run
-trace: architecture: narrow count (4-byte elements) to unsigned char: its values stay in [0, 16]: 1860946.6 -> 1838913.7 cycles per run
-trace: architecture: pack: state (65536 elements of 1 bytes, values in [0, 3]) in 2 bits each, 16384 bytes: 1838913.7 -> 8942136.0 cycles per run
+trace: architecture: pack: state (65536 elements of 1 bytes, values in [0, 3]) in 2 bits each, 16384 bytes: 1862713.1 -> 8963826.9 cycles per run
+trace: architecture: narrow count (4-byte elements) to unsigned char: its values stay in [0, 16]: 1862713.1 -> 1840680.2 cycles per run
+trace: architecture: pack: state (65536 elements of 1 bytes, values in [0, 3]) in 2 bits each, 16384 bytes: 1840680.2 -> 8941754.0 cycles per run
   main: architecture rewrite (not applied: the macro rewrite is cheaper): narrow count (4-byte elements) to unsigned char: its values stay in [0, 16] (validated over the contract)
-    proof: each rewrite as stated, the whole program validated on all 4 inputs of the contract; cost 1860946.6 -> 1838913.7 cycles per run (c optimize alone: 1868626.4)
+    proof: each rewrite as stated, the whole program validated on all 4 inputs of the contract; cost 1862713.1 -> 1840680.2 cycles per run (c optimize alone: 1870501.9)
     changed lines (not applied):
       static unsigned char count[4096];
   main (line 9): macro rewrite: 3 behaviours over 4 inputs; the behaviour chosen by a range test
-    proof: exhaustive over the contract (all 4 inputs run through both programs: translation validation); cost 1860946.6 -> 625.5 cycles per run (c optimize alone: 1868626.4)
+    proof: exhaustive over the contract (all 4 inputs run through both programs: translation validation); cost 1862713.1 -> 630.5 cycles per run (c optimize alone: 1870501.9)
     e.g. argc = 2, argv[1] = "1": stdout "16561 cells in state 3, busiest bucket 13\n"; return 0
 optimised C:
   /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
@@ -2233,16 +2142,16 @@ optimised C:
   trace:   ctz(items[at].key), 0 at 0 (cost 3.5): differs on a sample
 c optimize: 1 function, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v3
   main (line 13): not lowered: line 13: a parameter that is not an integer or a float (argv)
-trace: architecture: narrow the fields of struct item: unsigned short next in [0, 2047]: 840200.0 -> 840200.0 cycles per run
-trace: architecture: pack struct item: its fields by alignment, 96 bytes instead of 104: 840200.0 -> 706754.7 cycles per run
-trace: architecture: order struct item hottest first: key (108432 accesses) leads: 840200.0 -> 706744.7 cycles per run
-trace: architecture: order struct item by affinity: key with next (accessed together 108432 times): 840200.0 -> 706744.7 cycles per run
-trace: architecture: split struct item: 2 cold fields (88 bytes, accessed under 1/2 as often as the hottest) behind a pointer, their storage a parallel array of items: 840200.0 -> 669015.8 cycles per run
+trace: architecture: narrow the fields of struct item: unsigned short next in [0, 2047]: 838311.1 -> 838311.1 cycles per run
+trace: architecture: pack struct item: its fields by alignment, 96 bytes instead of 104: 838311.1 -> 801790.7 cycles per run
+trace: architecture: order struct item hottest first: key (108432 accesses) leads: 838311.1 -> 706744.7 cycles per run
+trace: architecture: order struct item by affinity: key with next (accessed together 108432 times): 838311.1 -> 706744.7 cycles per run
+trace: architecture: split struct item: 2 cold fields (88 bytes, accessed under 1/2 as often as the hottest) behind a pointer, their storage a parallel array of items: 838311.1 -> 669015.8 cycles per run
 trace: architecture: soa: items (an array of 2048 structs used field by field) as 3 arrays, one per field: 669015.8 -> 665595.1 cycles per run
 trace: architecture: narrow the fields of struct item: unsigned short next in [0, 2047]: 669015.8 -> 669015.8 cycles per run
-trace: architecture: narrow ucas_items_next (4-byte elements) to unsigned short: its values stay in [0, 2047]: 665595.1 -> 658433.1 cycles per run
+trace: architecture: narrow ucas_items_next (4-byte elements) to unsigned short: its values stay in [0, 2047]: 665595.1 -> 658423.1 cycles per run
   main: architecture rewrite (not applied: the macro rewrite is cheaper): split struct item: 2 cold fields (88 bytes, accessed under 1/2 as often as the hottest) behind a pointer, their storage a parallel array of items (validated over the contract); soa: items (an array of 2048 structs used field by field) as 3 arrays, one per field (validated over the contract); narrow ucas_items_next (4-byte elements) to unsigned short: its values stay in [0, 2047] (validated over the contract)
-    proof: each rewrite as stated, the whole program validated on all 9 inputs of the contract; cost 840200.0 -> 658433.1 cycles per run
+    proof: each rewrite as stated, the whole program validated on all 9 inputs of the contract; cost 838311.1 -> 658423.1 cycles per run
     changed lines (not applied):
       struct ucas_cold_item {
       	unsigned int key;
@@ -2264,7 +2173,7 @@ trace: architecture: narrow ucas_items_next (4-byte elements) to unsigned short:
       		at = ucas_items_next[at];
       	printf("%u %c %.2f\n", h, ucas_items_ucas_cold[at]->name[0], ucas_items_ucas_cold[at]->stats[0]);
   main (line 13): macro rewrite: 9 behaviours over 9 inputs; the behaviour chosen by affine
-    proof: exhaustive over the contract (all 9 inputs run through both programs: translation validation); cost 840200.0 -> 537.7 cycles per run
+    proof: exhaustive over the contract (all 9 inputs run through both programs: translation validation); cost 838311.1 -> 534.6 cycles per run
     e.g. argc = 2, argv[1] = "1": stdout "1767756952 k 48.00\n"; return 0
 optimised C:
   /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
@@ -2333,6 +2242,145 @@ optimised C:
   	}
   	default: {
   	fputs("2031374680 m 432.00\n", stdout);
+  	return (int)0L;
+  	}
+  	}
+  }
+  
+> c optimize cfront/macro17.c nofile contract cfront/macro17.ucm trace macro
+  trace:   find: 8 forms
+  trace: main round 0: 26 candidates, cost 3.2
+  trace:   the value is a constant (cost 0.0): differs on a sample
+  trace:   the value is i (cost 0.2): differs on a sample
+  trace:   popcount(i) (cost 1.2): differs on a sample
+  trace:   clz(i) (cost 1.2): differs on a sample
+  trace:   ctz(i) (cost 1.2): differs on a sample
+  trace:   i != 0 (cost 1.2): differs on a sample
+  trace:   bit length of i (width - clz) (cost 2.2): differs on a sample
+  trace:   floor(log2(i)) (width - 1 - clz) (cost 2.2): differs on a sample
+  trace:   parity of i (cost 2.2): differs on a sample
+  trace:   i & -i (lowest set bit) (cost 2.2): differs on a sample
+  trace:   i & (i - 1) (clear the lowest set bit) (cost 2.2): differs on a sample
+  trace:   abs(i) (cost 2.2): differs on a sample
+  trace:   find: affine fit (cost 4.2): not cheaper than 3.2
+  trace:   find: affine fit (cost 5.2): not cheaper than 3.2
+  trace:   find: affine fit (cost 5.2): not cheaper than 3.2
+  trace:   find: affine fit (cost 5.2): not cheaper than 3.2
+  trace:   find: affine fit (cost 7.2): not cheaper than 3.2
+  trace:   find: affine fit (cost 7.2): not cheaper than 3.2
+  trace:   find: affine fit (cost 7.2): not cheaper than 3.2
+  trace:   find: 1 forms
+  trace: main round 0: 19 candidates, cost 7.2
+  trace:   the value is a constant (cost 0.0): differs on a sample
+  trace:   the value is i (cost 0.2): differs on a sample
+  trace:   i != 0 (cost 1.2): differs on a sample
+  trace:   popcount(i) (cost 1.5): differs on a sample
+  trace:   clz(i) (cost 1.5): differs on a sample
+  trace:   ctz(i) (cost 1.5): differs on a sample
+  trace:   abs(i) (cost 2.2): differs on a sample
+  trace:   bit length of i (width - clz) (cost 2.5): differs on a sample
+  trace:   floor(log2(i)) (width - 1 - clz) (cost 2.5): differs on a sample
+  trace:   parity of i (cost 2.5): differs on a sample
+  trace:   i & -i (lowest set bit) (cost 2.5): differs on a sample
+  trace:   i & (i - 1) (clear the lowest set bit) (cost 2.5): differs on a sample
+  trace:   popcount(i), 97 at 0 (cost 4.0): differs on a sample
+  trace:   clz(i), 97 at 0 (cost 4.0): differs on a sample
+  trace:   ctz(i), 97 at 0 (cost 4.0): differs on a sample
+  trace:   bit length of i (width - clz), 97 at 0 (cost 5.0): differs on a sample
+  trace:   floor(log2(i)) (width - 1 - clz), 97 at 0 (cost 5.0): differs on a sample
+  trace:   parity of i, 97 at 0 (cost 5.0): differs on a sample
+  trace: main round 0: 0 candidates, cost 8.0
+  trace:   find: 1 forms
+  trace: main round 0: 34 candidates, cost 4.0
+  trace:   the value is a constant (cost 0.0): differs on a sample
+  trace:   the value is h (cost 0.0): differs on a sample
+  trace:   the value is q->key (cost 0.0): differs on a sample
+  trace:   popcount(h) (cost 1.0): differs on a sample
+  trace:   clz(h) (cost 1.0): differs on a sample
+  trace:   ctz(h) (cost 1.0): differs on a sample
+  trace:   popcount(q->key) (cost 1.0): differs on a sample
+  trace:   clz(q->key) (cost 1.0): differs on a sample
+  trace:   ctz(q->key) (cost 1.0): differs on a sample
+  trace:   h != 0 (cost 1.2): differs on a sample
+  trace:   q->key != 0 (cost 1.2): differs on a sample
+  trace:   bit length of h (width - clz) (cost 2.0): differs on a sample
+  trace:   floor(log2(h)) (width - 1 - clz) (cost 2.0): differs on a sample
+  trace:   parity of h (cost 2.0): differs on a sample
+  trace:   h & -h (lowest set bit) (cost 2.0): differs on a sample
+  trace:   h & (h - 1) (clear the lowest set bit) (cost 2.0): differs on a sample
+  trace:   bit length of q->key (width - clz) (cost 2.0): differs on a sample
+  trace:   floor(log2(q->key)) (width - 1 - clz) (cost 2.0): differs on a sample
+  trace:   parity of q->key (cost 2.0): differs on a sample
+  trace:   q->key & -q->key (lowest set bit) (cost 2.0): differs on a sample
+  trace:   q->key & (q->key - 1) (clear the lowest set bit) (cost 2.0): differs on a sample
+  trace:   find: exact (cost 3.0): sampled, not proved; SAT gave up on 2126 AIG nodes within its budget of 100000 conflicts or 100000000 steps
+  trace:   popcount(h), 0 at 0 (cost 3.5): differs on a sample
+  trace:   clz(h), 0 at 0 (cost 3.5): differs on a sample
+  trace:   ctz(h), 0 at 0 (cost 3.5): differs on a sample
+  trace:   popcount(q->key), 0 at 0 (cost 3.5): differs on a sample
+  trace:   clz(q->key), 0 at 0 (cost 3.5): differs on a sample
+  trace:   ctz(q->key), 0 at 0 (cost 3.5): differs on a sample
+c optimize: 1 function, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v3
+  main (line 13): not lowered: line 13: a parameter that is not an integer or a float (argv)
+trace: architecture: order struct node hottest first: next (202752 accesses) leads: 783391.6 -> 732941.6 cycles per run
+trace: architecture: order struct node by affinity: next with key (accessed together 193579 times): 783391.6 -> 756749.6 cycles per run
+trace: architecture: split struct node: 2 cold fields (96 bytes, accessed under 1/2 as often as the hottest) behind a pointer, allocated with each malloc of it: 783391.6 -> 733263.6 cycles per run
+trace: architecture: order struct node by affinity: next with key (accessed together 193579 times): 732941.6 -> 756749.6 cycles per run
+trace: architecture: split struct node: 2 cold fields (96 bytes, accessed under 1/2 as often as the hottest) behind a pointer, allocated with each malloc of it: 732941.6 -> 733263.6 cycles per run
+  main: architecture rewrite (not applied: the macro rewrite is cheaper): order struct node hottest first: next (202752 accesses) leads (validated over the contract)
+    proof: each rewrite as stated, the whole program validated on all 9 inputs of the contract; cost 783391.6 -> 732941.6 cycles per run
+    changed lines (not applied):
+      	unsigned int key;
+  main (line 13): macro rewrite: 4 behaviours over 9 inputs; the behaviour chosen by a range test
+    proof: exhaustive over the contract (all 9 inputs run through both programs: translation validation); cost 783391.6 -> 602.7 cycles per run
+    e.g. argc = 2, argv[1] = "1": stdout "1668380672 j 511.5\n"; return 0
+optimised C:
+  /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
+  #include <stdio.h>
+  #include <stdlib.h>
+  
+  /* a list of nodes from malloc, walked by key and next; the payload is
+   * written once and read once */
+  struct node {
+  	unsigned key;
+  	char label[32];
+  	double payload[8];
+  	struct node *next;
+  };
+  
+  #ifndef UCAS_MACRO_HELPERS
+  #define UCAS_MACRO_HELPERS
+  static long ucas_m_slen(const char *s) { long n = 0; while (s[n]) n++; return n; }
+  static long ucas_m_sdec(const char *s) { long v = 0; int g = *s == '-'; s += g; while (*s) v = v * 10 + (*s++ - '0'); return g ? -v : v; }
+  static long ucas_m_sidx(const char *s, long lmin, long r, int clo)
+  {
+  	long n = ucas_m_slen(s), b = 0, p = 1, ix = 0, k;
+  	for (k = 0; k < n; k++) { if (k >= lmin) b += p; p *= r; }
+  	for (k = n - 1; k >= 0; k--) ix = ix * r + ((unsigned char)s[k] - clo);
+  	return b + ix;
+  }
+  static long ucas_m_streq(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
+  static long ucas_m_sch(const char *s, int k) { int j; for (j = 0; j < k; j++) if (!s[j]) return -1; return s[k] ? (unsigned char)s[k] : -1; }
+  #endif
+  int main(int argc, char **argv)
+  {
+  	/* ucas macro rewrite: 9 inputs, 4 behaviours; see the report */
+  	long ucas_f2 = (argc > 1 ? ucas_m_sdec(argv[1]) : 1L);
+  	switch ((int)(ucas_f2 < 2L ? 0L : ucas_f2 < 5L ? 1L : ucas_f2 < 6L ? 2L : ucas_f2 < 8L ? 1L : 3L)) {
+  	case 0: {
+  	fputs("1668380672 j 511.5\n", stdout);
+  	return (int)0L;
+  	}
+  	case 1: {
+  	printf("%ld j %ld.%ld\n", (ucas_f2 < 3L ? 3605196800L : ucas_f2 < 4L ? 1515481088L : ucas_f2 < 6L ? 3989168128L : ucas_f2 < 7L ? 1151913984L : 135940096L), 511L, 5L);
+  	return (int)0L;
+  	}
+  	case 2: {
+  	fputs("2436323328 j 511.5\n", stdout);
+  	return (int)0L;
+  	}
+  	default: {
+  	printf("%ld%s%ld j %ld.%ld\n", (3204229L * ucas_f2 + -25633796L), argv[1], (-3368876L * ucas_f2 + 30319968L), 511L, 5L);
   	return (int)0L;
   	}
   	}

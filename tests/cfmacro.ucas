@@ -70,3 +70,6 @@ c optimize cfront/macro15.c nofile contract cfront/macro15.ucm trace macro
 # items walked by key and next, their name and stats read once: the cold
 # fields split off behind a pointer
 c optimize cfront/macro16.c nofile contract cfront/macro16.ucm trace macro
+# a list of nodes from malloc walked by key and next: the cold fields
+# split off, allocated from a pool with each malloc of the node
+c optimize cfront/macro17.c nofile contract cfront/macro17.ucm trace macro
