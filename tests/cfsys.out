@@ -1,15 +1,15 @@
 > c lower cfront/sys.c
-  basis_cap: not lowered: line 27: a memory access
-  fail: not lowered: line 30: the function does not return an integer or a float
-  guarded: not lowered: line 45: a call of setjmp (not defined in this file)
-  mulhi: not lowered: line 53: a value of type unsigned __int128 (only integer values are lowered)
-  low_bit: not lowered: line 56: a call of __builtin_ctz (not defined in this file)
-  ones: not lowered: line 57: a call of __builtin_popcountll (not defined in this file)
-  sum_fits: not lowered: line 58: a local of a non-integer type or whose address is taken (r)
-  partner: not lowered: line 62: a memory access
-  first_row: not lowered: line 65: a local of a non-integer type or whose address is taken (rows)
-  seconds: not lowered: line 74: a local of a non-integer type or whose address is taken (ts)
-  same_word: not lowered: line 79: a parameter that is not an integer or a float (a)
-  hyp: not lowered: line 80: a call of hypot (not defined in this file)
-  tty: not lowered: line 81: a call of isatty (not defined in this file)
-  requires: unspecified evaluation order of two side-effecting operands (line 80, C11 6.5p3): the value may depend on an order C does not fix
+  basis_cap: not lowered: line 28: a memory access
+  fail: not lowered: line 31: the function does not return an integer or a float
+  guarded: not lowered: line 46: a call of setjmp (not defined in this file)
+  mulhi: not lowered: line 54: a value of type unsigned __int128 (only integer values are lowered)
+  low_bit: not lowered: line 57: a call of __builtin_ctz (not defined in this file)
+  ones: not lowered: line 58: a call of __builtin_popcountll (not defined in this file)
+  sum_fits: not lowered: line 59: a local of a non-integer type or whose address is taken (r)
+  partner: not lowered: line 63: a memory access
+  first_row: not lowered: line 66: a local of a non-integer type or whose address is taken (rows)
+  seconds: not lowered: line 75: a local of a non-integer type or whose address is taken (ts)
+  same_word: not lowered: line 80: a parameter that is not an integer or a float (a)
+  hyp: not lowered: line 81: a call of hypot (not defined in this file)
+  tty: not lowered: line 82: a call of isatty (not defined in this file)
+  requires: unspecified evaluation order of two side-effecting operands (line 81, C11 6.5p3): the value may depend on an order C does not fix

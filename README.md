@@ -7984,6 +7984,22 @@ Not taken: `auto` type inference, `<stdbit.h>` and the other new headers,
 `_Decimal`, and `#embed <...>`.  `check` and `bench` ask the host compiler
 for C23 when the text uses it (`-std=c23`, else `-std=c2x`).
 
+**System headers.**  A program's headers are read as built-in
+declarations with x86-64 glibc's sizes and values (`tests/cfront/sys.c`,
+`tests/cfsys.ucas`): the C library's (`stdio.h`, `stdlib.h`, `string.h`,
+`math.h` with its `f` and `l` forms, `ctype.h`, `errno.h`, `float.h`,
+`limits.h`, `setjmp.h`, `stdarg.h`), and POSIX's `strings.h`, `unistd.h`,
+`time.h`, `signal.h`, `fcntl.h`, `poll.h`, `dlfcn.h`, `sys/types.h`,
+`sys/stat.h`, `sys/wait.h`, `sys/mman.h` and `sys/resource.h`.  None of
+their functions is defined in the file, so a value that calls one is not
+lowered.  GNU's bit builtins (`__builtin_popcount`, `clz`, `ctz`, their
+`l` and `ll` forms, `parity`, `ffs`, `bswap`) and its overflow checks are
+declared in every file, and `__int128` (`__int128_t`, `__uint128_t`) is
+parsed with its size and alignment, 16, but never lowered.  So ucas reads
+133 of its own 145 sources (two of them once the headers its build
+generates are beside them); the others use `_Complex` (11) or the SSE
+intrinsics of a third-party header (1).
+
 **Pipeline** (`src/cfront.h`, `cf_*.c`):
 
 1. Preprocess (macros, `#if`, the user's includes; system headers are
