@@ -359,6 +359,10 @@ sym_intern(const char *s, size_t n)
 {
 	uint32_t j;
 
+	/* id 0 is the empty name: the parsers read 0 as "no name", so the
+	 * first word interned (the prelude's "basis") must not get it */
+	if (nsyms == 0 && n > 0)
+		(void)sym_intern("", 0);
 	if ((nsyms + 1) * 2 > symhtcap)
 		sym_rehash();
 	j = fnv(s, n) & (symhtcap - 1);

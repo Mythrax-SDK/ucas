@@ -16,12 +16,13 @@
 typedef uint32_t nid;
 typedef unsigned __int128 u128;
 
-/* a member named like a typedef */
-struct table {
+/* a struct whose tag is the first word ucas interns, and a member named
+ * like a typedef */
+struct basis {
 	uint32_t name;
 	int nid, cap;
 };
-static struct table bases[4];
+static struct basis bases[4];
 static jmp_buf on_error;
 
 int basis_cap(int i) { return bases[i & 3].cap; }
