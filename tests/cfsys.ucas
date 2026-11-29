@@ -1,0 +1,4 @@
+# cfront: what a program of ucas's size needs from it (README "C
+# frontend"): system headers, GNU's builtins, __int128.  The functions are
+# in tests/cfront/sys.c.
+c lower cfront/sys.c

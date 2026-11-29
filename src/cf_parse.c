@@ -172,7 +172,8 @@ ct_bitint(int n, int uns)
 			return i;
 	i = ct_new(kind);
 	CT.count[i] = n;
-	CT.size[i] = CT.align[i] = n <= 8 ? 1 : n <= 16 ? 2 : n <= 32 ? 4 : 8;
+	CT.size[i] = CT.align[i] = n <= 8 ? 1 : n <= 16 ? 2 : n <= 32 ? 4 :
+	    n <= 64 ? 8 : 16;
 	return i;
 }
 
@@ -211,7 +212,8 @@ ct_is_lowered(uint32_t t)
 {
 	int k = CT.kind[t];
 
-	return ct_is_int(t) || k == CT_FLOAT || k == CT_DOUBLE;
+	return (ct_is_int(t) && ct_to_ucas(t) != 0) || k == CT_FLOAT ||
+	    k == CT_DOUBLE;
 }
 
 int
@@ -363,8 +365,9 @@ ct_to_ucas(uint32_t t)
 		if (CT.base[t] != NOTOK)
 			return ct_to_ucas(CT.base[t]);
 		return ct_is_signed(t) ? TY(K_SINT, 32) : TY(K_UINT, 32);
-	case CT_SBITINT: return TY(K_SINT, CT.count[t]);
-	case CT_UBITINT: return TY(K_UINT, CT.count[t]);
+	/* GNU's __int128 (128 bits) is parsed, never lowered */
+	case CT_SBITINT: return CT.count[t] > 64 ? 0 : TY(K_SINT, CT.count[t]);
+	case CT_UBITINT: return CT.count[t] > 64 ? 0 : TY(K_UINT, CT.count[t]);
 	/* IEEE binary32/64 (x86-64 SSE: FLT_EVAL_METHOD 0) */
 	case CT_FLOAT: return TY_F32;
 	case CT_DOUBLE: return TY_F64;
@@ -443,7 +446,11 @@ ct_str(struct sbuf *b, uint32_t t, const char *name)
 		break;
 	}
 	quals(b, CT.qual[t] & ~CQ_RESTRICT);
-	if (CT.kind[t] == CT_SBITINT || CT.kind[t] == CT_UBITINT)
+	if ((CT.kind[t] == CT_SBITINT || CT.kind[t] == CT_UBITINT) &&
+	    CT.count[t] == 128)
+		sb_puts(b, CT.kind[t] == CT_UBITINT ? "unsigned __int128" :
+		    "__int128");
+	else if (CT.kind[t] == CT_SBITINT || CT.kind[t] == CT_UBITINT)
 		sb_printf(b, "%s_BitInt(%lld)", CT.kind[t] == CT_UBITINT ?
 		    "unsigned " : "", (long long)CT.count[t]);
 	else if (CT.kind[t] <= CT_LDOUBLE)
@@ -718,7 +725,8 @@ static const char *const tyspec_words[] = {
 	"restrict", "__restrict", "__restrict__", "typedef", "extern",
 	"static", "auto", "register", "inline", "__inline", "__inline__",
 	"_Noreturn", "__attribute__", "__extension__", "_Complex",
-	"_BitInt", "_Alignas", "_Thread_local", "__typeof__", "__typeof", NULL
+	"_BitInt", "_Alignas", "_Thread_local", "__typeof__", "__typeof",
+	"__int128", NULL
 };
 
 /* C23's keywords that start a declaration, where the program does not
@@ -1611,7 +1619,7 @@ static void
 decl_spec(struct dspec *d)
 {
 	int nlong = 0, nsigned = 0, nunsigned = 0, base = -1, q = 0, any = 0;
-	int64_t bitn = 0;
+	int64_t bitn = 0;	/* _BitInt(n), or 128 for GNU's __int128 */
 	uint32_t ty = NOTOK;
 
 	memset(d, 0, sizeof *d);
@@ -1672,6 +1680,11 @@ decl_spec(struct dspec *d)
 			}
 			if (accept("_BitInt")) {
 				bitn = bitint_width();
+				any = 1;
+				continue;
+			}
+			if (accept("__int128")) {
+				bitn = 128;
 				any = 1;
 				continue;
 			}
