@@ -64,12 +64,26 @@ order void log_event(int code, const char *what)
 ```
 
 Directives: `entry NAME`, `input NAME LO HI`,
-`input NAME str LMIN LMAX CLO CHI`, `model`, `order`,
+`input NAME str LMIN LMAX CLO CHI`, `input NAME float LO HI` (or
+`double`), `model`, `order`,
 `assume NAME ok`, `points N` (the domain's cap, 65536), `steps N` (one
 run's cap).  `assume NAME LO HI` given on the command line counts as an
 input.  A contract's models are also handed to the ordinary `c optimize`
 (as a file preprocessed after the main one), so its lowering inlines
 them.
+
+**Without a contract** the whitelist still bounds some functions.  An
+input with no bound is any value of its type, so a function whose
+parameters are small types (`char`, `short`, `bool`; at most 65536
+combinations) is its own complete domain.  Such functions are entries of
+their own, priced over all their inputs.
+
+**Domains too large to run** (more than `points`, or with floats) are
+sampled: 8192 inputs, the corners among them (each input at its ends,
+empty and longest strings, 0.0).  The synthesis fits on half of them and
+everything is checked on all of them, and tables over the whole input
+are off.  The result is then tested, not proved.  It is shown, but only
+`approx` applies it.
 
 ## The macro rewrite
 
@@ -152,6 +166,15 @@ question (Hawkins et al., PLDI 2011), asked here of finished C.
 | re-encode | an enum's constants get the values that make the code producing them cheapest: a classifier mapping characters to token kinds gives each kind made by exactly one character that character's code, and is then rebuilt for the new codes (so `classify` becomes the identity on them). This is the state-assignment problem of logic synthesis (De Micheli, Brayton, Sangiovanni-Vincentelli, TCAD 1985; Villa, Sangiovanni-Vincentelli, NOVA, TCAD 1990) | validated over the contract; for every input when every use of the enum's values is nominal (equality, switch, store, pass, return), since a bijective renaming then commutes with the program |
 | stack | a malloc of one size, with one object alive per frame and none outliving the frame that made it, becomes a buffer in that frame, and its free becomes a no-op (escape analysis: Choi et al., OOPSLA 1999) | validated over the contract |
 | hoist | a pure call (`strlen`, `strcmp`, … or a pure function of the file) that returned the same value all through each run of its loop is computed once before the loop (the "a compiler cannot know `strlen` is constant here" case) | validated over the contract |
+| enum tables | the global arrays indexed only by an enum's values are laid out anew when it is re-encoded (`a'[new(k)] = a[old(k)]`), so an index is a nominal use too | with the re-encoding |
+| narrow | an integer array whose every use is `a[i]` gets the smallest type its values fit (the values seen stored; a const table's values in its object; statics start at zero). This is what bit-width analysis finds statically (Stephenson, Babb, Amarasinghe, PLDI 2000); here the ranges are the contract's | validated over the contract (outside it a narrowed value may wrap: the contract's semantics) |
+| soa | a global or local array of structures of scalar fields, used only as `a[i].f`, becomes one array per field (structure peeling; Radtke, Weinzierl, arXiv:2502.16517) | validated over the contract |
+| dispatch | a pure function of one string, seen called with strings of lengths LMIN..LMAX over characters CLO..CHI, becomes a dispatcher: inside that box (checked first) the function is rebuilt by the macro synthesis over every string of the box, as a decision tree over its characters and the program's literals; outside it the original runs | exhaustive over the box, the original outside: exact for every input |
+
+In a file with no `main` (a library) only what is proved for every input
+runs: an enum whose uses are all nominal is re-encoded for each
+classifier of small parameter type, which is rebuilt for the new codes
+and priced over that type.
 
 The macro rewrite and the architecture rewrites of an entry are
 alternatives: `macro` applies the cheaper one.  `trace` lists every
@@ -165,22 +188,26 @@ On tests/cfront/macro3.c (`steps`, the Collatz step count, for x in
 predicted 1505.5 → 7.0 cycles per call.  The rewritten macro1, macro2
 and macro5 were compiled and run against the originals: every input of
 macro2's contract, 2000 random words for macro5, and the edge cases of
-macro1 gave the same stdout, stderr and exit status.
+macro1 gave the same stdout, stderr and exit status.  So did macro8
+(structure of arrays and narrowing) on every input of its contract,
+macro9's dispatcher on all 676 two-letter words plus strings outside its
+box (which take the original), and macro10 (sampled; applied with
+approx) on 1500 random words.  macro8's particle loop, forced to 3×10^6
+steps, ran in 3.27 s as written and 0.30 s rewritten: one array per
+field, in 16- and 8-bit lanes, vectorises.  (That run is outside the
+contract: `x` leaves the short's range, and the output only matched
+because `x & 255` survives the wrap.)
 
 ## Not done
 
-- Domains over 2^24 points; inputs that are not integers or strings
-  (floats, structs, files); pointer arguments of holes other than
-  strings.
-- Architecture rewrites without a domain (a library with no contract):
-  only the ones proved for every input could run there, and they are
-  not wired up yet.
-- The meter has no instruction cache, no prefetcher and no
-  out-of-order overlap: its cycles are a sum.
-- More architecture rewrites: data structures indexed by an enum
-  re-encoded with it, structure-of-arrays layouts (Radtke, Weinzierl,
-  arXiv:2502.16517), narrowing fields to the ranges seen, string
-  dispatch as a switch on length and characters.
+- Struct inputs, files, pointer arguments of holes other than strings.
+- Float outputs are fitted only as whole strings: a sampled program
+  whose printed floats vary falls back to its architecture rewrites.
+- The meter has no instruction cache, no prefetcher and no out-of-order
+  overlap: its cycles are a sum.
+- Narrowing struct fields (only whole arrays narrow); structure of
+  arrays with an initializer; dispatch on functions of a string and
+  more arguments.
 
 ## References
 
@@ -242,6 +269,8 @@ macro1 gave the same stdout, stderr and exit status.
 - J. L. Hennessy, D. A. Patterson, *Computer Architecture: A
   Quantitative Approach*, 6th ed., Morgan Kaufmann, 2017, ch. 2.
 - J. E. Smith, "A study of branch prediction strategies", ISCA 1981.
+- M. Stephenson, J. Babb, S. Amarasinghe, "Bitwidth analysis with
+  application to silicon compilation", PLDI 2000.
 - ISO/IEC 9899:2011, *Programming languages — C*: 3.4.3 (undefined
   behaviour), 5.1.2.2.3 (main's return), 7.4, 7.5, 7.21.6.1, 7.22,
   7.24.

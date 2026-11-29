@@ -1550,6 +1550,8 @@ arch_entry(const char *src, const char *path, const struct cf_opts *o,
 		return;
 	}
 	r->points = P.nok;
+	r->sampled = D.sampled;
+	r->domain = D.real_total;
 	r->cost0 = cost;
 	best = cost;
 	for (round = 0; round < 6; round++) {
@@ -1764,6 +1766,7 @@ arch_entry(const char *src, const char *path, const struct cf_opts *o,
 			best = bc;
 			sb_printf(&steps, "%s%s (%s)", steps.n > 0 ? "; " : "",
 			    cd[bi].what, cd[bi].proved_all ? "exact for every input" :
+			    r->sampled ? "tested on the sample" :
 			    "validated over the contract");
 			r->nsteps++;
 		}

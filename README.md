@@ -8282,7 +8282,14 @@ a classifier becomes the identity, a malloc as a buffer of its frame, a
 pure call hoisted out of a loop.  Each is validated by running the
 original and the rewrite on every input of the contract (or proved for
 every input, where the report says so) and priced by the same cost meter
-on the target.  `c optimize` runs both and shows them as hints, with
+on the target, with a simulated L1/L2 and branch predictor.  More
+architecture rewrites: arrays indexed by an enum laid out with it,
+integer arrays narrowed to the ranges their values stay in, arrays of
+structures as one array per field, and a function of a string rebuilt
+over the strings it is given (the original for others).  A function of
+small parameter types needs no contract (its types bound it).  Domains
+too large to run, or with floats (`input x float LO HI`), are sampled:
+tested, not proved, applied only with `approx`.  `c optimize` runs both and shows them as hints, with
 their code, when they beat what it does alone; `macro` applies the
 cheaper where it beats the original.
 

@@ -654,6 +654,8 @@ struct cf_macro {
 	int baseline;
 	long points, nub, nnoerr;
 	char *ub_example, *noerr_example;
+	int sampled;		/* tested on a sample, not every input */
+	double domain;		/* the domain's size (inf with floats) */
 };
 int cf_macro(const char *src, const char *path, const struct cf_opts *o,
     struct cf_macro *r, int max);
@@ -684,6 +686,8 @@ struct cf_arch {
 	int library;		/* a function of a file with no main: priced
 				 * over its parameters' types; proved for
 				 * every input */
+	int sampled;		/* validated on a sample only */
+	double domain;
 };
 int cf_arch(const char *src, const char *path, const struct cf_opts *o,
     struct cf_arch *r, int max);

@@ -41,3 +41,9 @@ c optimize cfront/macro8.c nofile contract cfront/macro8.ucm trace macro
 # it was called with (a decision tree over their characters), the
 # original for any other string
 c optimize cfront/macro9.c nofile contract cfront/macro9.ucm trace macro
+#
+# a float input and a word of up to 12 letters: too many inputs to run
+# them all, so a sample (its corners among them); the rewrites are then
+# tested, not proved, and applied only with approx
+c optimize cfront/macro10.c nofile contract cfront/macro10.ucm macro
+c optimize cfront/macro10.c nofile contract cfront/macro10.ucm macro approx

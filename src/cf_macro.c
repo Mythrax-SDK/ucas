@@ -91,13 +91,14 @@
  * The contract
  * ================================================================ */
 
-enum { MI_INT, MI_STR };
+enum { MI_INT, MI_STR, MI_FLT };
 struct mc_input {
 	char name[64];		/* a parameter, a global, argc, argv[K] */
 	int kind;
 	int64_t lo, hi;		/* MI_INT: the values; MI_STR: the lengths */
 	int clo, chi;		/* MI_STR: the characters */
 	int argv;		/* argv[K]: K, else -1 */
+	double flo, fhi;	/* MI_FLT: the values (sampled only) */
 };
 enum { MF_MODEL = 1, MF_ORDER };
 struct mc_fn {
@@ -258,7 +259,19 @@ contract_parse(struct mc_contract *c, const char *text)
 			if (!strncmp(in->name, "argv[", 5))
 				in->argv = atoi(in->name + 5);
 			s2 = s;
-			if (word(&s2, t, sizeof t) && !strcmp(t, "str")) {
+			if (word(&s2, t, sizeof t) && (!strcmp(t, "float") ||
+			    !strcmp(t, "double"))) {
+				char *e1, *e2;
+				s = s2;
+				in->kind = MI_FLT;
+				in->flo = strtod(s, &e1);
+				in->fhi = strtod(e1, &e2);
+				if (e1 == s || e2 == e1 || !(in->fhi >= in->flo))
+					return cerr(c, line, "input NAME float LO HI%s", "");
+				if (in->argv >= 0)
+					return cerr(c, line, "argv[K] is a string%s", "");
+			} else if ((s2 = s, word(&s2, t, sizeof t)) &&
+			    !strcmp(t, "str")) {
 				int64_t a, b, x, y;
 				s = s2;
 				if (!cnum(&s, &a) || !cnum(&s, &b) || !cnum(&s, &x) ||
@@ -1115,6 +1128,14 @@ global_obj(uint32_t s, uint32_t at)
 	    tcls(ty) == TC_INT) {
 		struct mv v = mvi((uint64_t)M.ival[ix]);
 		mstore(ADDR(ob, 0), ty, v, at);
+		return ob;
+	}
+	if (in && in->kind == MI_FLT && (tcls(ty) == TC_FLT ||
+	    tcls(ty) == TC_DBL)) {
+		double d;
+		memcpy(&d, &M.ival[ix], sizeof d);
+		mstore(ADDR(ob, 0), ty, conv(mvd(d), ct_basic(CT_DOUBLE), ty, at),
+		    at);
 		return ob;
 	}
 	/* an extern object with no definition, or (for an entry other
@@ -3414,7 +3435,20 @@ static struct {
 	int pin[MC_MAXARG + 8];	/* per parameter: its input, -1 none */
 	int np;
 	uint64_t mult;		/* the runs' order: i * mult mod total */
+	/* sampled: the domain is too large to enumerate (or has floats):
+	 * total sample points, the even ones fitted, all validated */
+	int sampled;
+	double real_total;	/* the domain's size (inf with floats) */
 } D;
+
+static uint64_t
+mc_hash(uint64_t x)
+{
+	x += 0x9E3779B97F4A7C15ULL;
+	x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
+	x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
+	return x ^ (x >> 31);
+}
 
 static uint64_t
 mc_gcd(uint64_t a, uint64_t b)
@@ -3485,6 +3519,32 @@ point_vals(uint64_t p, int64_t *iv)
 
 	for (k = 0; k < M.c->nin; k++)
 		iv[k] = 0;
+	if (D.sampled) {
+		/* the corners first (each input at its ends), then a hash */
+		uint64_t ncorner = D.nd < 8 ? 1ULL << D.nd : 256;
+		for (k = 0; k < D.nd; k++) {
+			const struct mc_input *in = &M.c->in[D.d[k].in];
+			uint64_t h = mc_hash(p * 64 + (uint64_t)k);
+			int corner = p < ncorner, hi = corner && ((p >> k) & 1);
+			if (in->kind == MI_FLT) {
+				double v;
+				if (corner)
+					v = hi ? in->fhi : in->flo;
+				else if (h % 16 == 0 && in->flo <= 0 && in->fhi >= 0)
+					v = 0.0;
+				else
+					v = in->flo + (in->fhi - in->flo) *
+					    ((double)(h >> 11) / 9007199254740992.0);
+				memcpy(&iv[D.d[k].in], &v, sizeof v);
+			} else {
+				uint64_t i = corner ? (hi ? D.d[k].count - 1 : 0) :
+				    h % D.d[k].count;
+				iv[D.d[k].in] = in->kind == MI_INT ? in->lo + (int64_t)i :
+				    (int64_t)i;
+			}
+		}
+		return;
+	}
 	for (k = 0; k < D.nd; k++) {
 		const struct mc_input *in = &M.c->in[D.d[k].in];
 		uint64_t i = (p / D.d[k].stride) % D.d[k].count;
@@ -3539,6 +3599,12 @@ domain(uint32_t entry, char *err, size_t en)
 		if (ix >= 0) {
 			const struct mc_input *in = &M.c->in[ix];
 			uint32_t pt = SM.ty[ps];
+			if (in->kind == MI_FLT && tcls(pt) != TC_FLT && tcls(pt) !=
+			    TC_DBL) {
+				snprintf(err, en, "input %s is a float but the "
+				    "parameter is a %s", in->name, tname(pt));
+				return 0;
+			}
 			if (in->kind == MI_INT && tcls(pt) != TC_INT) {
 				snprintf(err, en, "input %s is an integer but the "
 				    "parameter is a %s", in->name, tname(pt));
@@ -3569,36 +3635,46 @@ domain(uint32_t entry, char *err, size_t en)
 			for (s = 0; s < SM.n; s++)
 				if (SM.name[s] == id && SM.kind[s] == CS_GLOBAL)
 					break;
-			if (s == SM.n || in->kind != MI_INT ||
-			    tcls(SM.ty[s]) != TC_INT) {
-				snprintf(err, en, "input %s names no integer parameter "
-				    "of %s and no integer global", in->name, ename);
+			if (s == SM.n || in->kind == MI_STR ||
+			    (in->kind == MI_INT && tcls(SM.ty[s]) != TC_INT) ||
+			    (in->kind == MI_FLT && tcls(SM.ty[s]) != TC_FLT &&
+			    tcls(SM.ty[s]) != TC_DBL)) {
+				snprintf(err, en, "input %s names no parameter of %s and "
+				    "no global of its kind", in->name, ename);
 				return 0;
 			}
 			used[i] = 1;
 		}
 	}
 	D.total = 1;
+	D.sampled = 0;
+	D.real_total = 1;
 	for (i = 0; i < M.c->nin; i++) {
 		const struct mc_input *in = &M.c->in[i];
 		uint64_t cnt = in->kind == MI_INT ? (uint64_t)(in->hi - in->lo) + 1 :
-		    str_count(in);
+		    in->kind == MI_FLT ? (1ULL << 41) : str_count(in);
+		D.real_total *= in->kind == MI_FLT ? INFINITY : (double)cnt;
 		D.d[D.nd].in = i;
 		D.d[D.nd].count = cnt;
 		D.d[D.nd].stride = D.total;
 		D.nd++;
-		if (cnt > (1ULL << 40) || D.total > (1ULL << 40) / cnt) {
+		/* every input is a dimension; past 2^40 the total only says
+		 * "too many" (the domain is then sampled) */
+		if (D.total > (1ULL << 40) || cnt > (1ULL << 40) ||
+		    D.total > (1ULL << 40) / cnt)
 			D.total = 1ULL << 41;
-			break;
-		}
-		D.total *= cnt;
+		else
+			D.total *= cnt;
 	}
 	if (D.total > (uint64_t)M.c->points) {
-		snprintf(err, en, "the contract's domain has %s%llu inputs (more "
-		    "than %ld: `points N` raises the cap)", D.total > (1ULL << 40) ?
-		    "more than " : "", (unsigned long long)(D.total > (1ULL << 40) ?
-		    (1ULL << 40) : D.total), M.c->points);
-		return 0;
+		/* too many to run them all: a sample, the corners in it; the
+		 * proof is then a test (applied only with approx) */
+		int j;
+		D.sampled = 1;
+		for (j = 0; j < D.nd; j++)
+			if (D.d[j].count > (1ULL << 40))
+				D.d[j].count = 1ULL << 40;
+		D.total = (uint64_t)(M.c->points < 8192 ? M.c->points : 8192);
 	}
 	static_region();
 	D.mult = 0x9E3779B97F4A7C15ULL % (D.total ? D.total : 1);
@@ -3767,7 +3843,11 @@ run_point(uint64_t p)
 		}
 		if (M.c->in[ix].kind == MI_INT)
 			av[k] = conv(mvi((uint64_t)iv[ix]), ct_basic(CT_LONG), pt, 0);
-		else {
+		else if (M.c->in[ix].kind == MI_FLT) {
+			double d;
+			memcpy(&d, &iv[ix], sizeof d);
+			av[k] = conv(mvd(d), ct_basic(CT_DOUBLE), pt, 0);
+		} else {
 			char buf[80];
 			uint32_t l = str_of(&M.c->in[ix], (uint64_t)iv[ix], buf), ob;
 			ob = obj_new(l + 1, MO_VAR);
@@ -3792,6 +3872,7 @@ run_point(uint64_t p)
 		}
 		M.ret = mvi(0);
 		M.depth = 1;
+		M.frame = ++M.nframe;	/* a frame of its own each run */
 		{
 			int r2 = exec(AM.a[fn]);
 			while (r2 == S_GOTO) {
@@ -3836,7 +3917,12 @@ point_text(uint64_t p, char *b, size_t n)
 		if (in->kind == MI_INT)
 			o += (size_t)snprintf(b + o, n - o, "%s%s = %lld", k ? ", " :
 			    "", in->name, (long long)iv[D.d[k].in]);
-		else {
+		else if (in->kind == MI_FLT) {
+			double d;
+			memcpy(&d, &iv[D.d[k].in], sizeof d);
+			o += (size_t)snprintf(b + o, n - o, "%s%s = %.17g", k ? ", " :
+			    "", in->name, d);
+		} else {
 			char s[80];
 			str_of(in, (uint64_t)iv[D.d[k].in], s);
 			o += (size_t)snprintf(b + o, n - o, "%s%s = \"%s\"", k ? ", " :
@@ -3904,6 +3990,8 @@ features(void)
 	nft = 0;
 	for (k = 0; k < D.nd; k++) {
 		const struct mc_input *in = &M.c->in[D.d[k].in];
+		if (in->kind == MI_FLT)
+			continue;
 		if (in->kind == MI_INT)
 			FT[nft++].kind = FT_INT, FT[nft - 1].in = D.d[k].in;
 		else {
@@ -3981,6 +4069,8 @@ features(void)
 				    (unsigned char)s[FT[f].lit] : -1;
 				break;
 			}
+			if (FT[f].kind == FT_FLAT && D.sampled)
+				def = 0;
 			FT[f].v[p] = v;
 			FT[f].def[p] = (uint8_t)def;
 		}
@@ -4486,8 +4576,8 @@ fit_core(const uint64_t *pts, const int64_t *y, uint32_t n, struct mfit *m,
 		m->tlo = lo;
 		return 1;
 	}
-	/* a table over the whole input */
-	{
+	/* a table over the whole input (not of a sample) */
+	if (!D.sampled) {
 		int t = tab_new(0, (uint32_t)D.total);
 		if (t < 0)
 			return 0;
@@ -4498,6 +4588,7 @@ fit_core(const uint64_t *pts, const int64_t *y, uint32_t n, struct mfit *m,
 		m->tab = t;
 		return 1;
 	}
+	return 0;
 }
 
 static int
@@ -4927,6 +5018,8 @@ str_table(const uint64_t *pts, const uint32_t *vals, uint32_t n, int *tab,
 		}
 		free(first);
 	}
+	if (D.sampled)
+		return 0;
 	t = tab_new(1, (uint32_t)D.total);
 	if (t < 0)
 		return 0;
@@ -5356,8 +5449,8 @@ synth(struct sbuf *pre, struct sbuf *body, struct sbuf *sum, char *why,
 	 * how it ends, which values are strings), not its values */
 	for (p = 0; p < D.total; p++) {
 		uint32_t e;
-		if (P.st[p] != RUN_OK)
-			continue;
+		if (P.st[p] != RUN_OK || (D.sampled && (p & 1) && p >= 256))
+			continue;	/* sampled: the odd ones are held out */
 		sb_clear(&s);
 		sb_puts(&s, "");
 		for (e = P.ev0[p]; e < P.ev0[p] + P.nev[p]; e++) {
@@ -5408,7 +5501,8 @@ synth(struct sbuf *pre, struct sbuf *body, struct sbuf *sum, char *why,
 	}
 	if (nok == 0) {
 		snprintf(why, wn, "every input is outside the domain (undefined "
-		    "behaviour or an error not checked for)");
+		    "behaviour or an error not checked for), e.g. %s",
+		    P.nub ? P.ub_ex : P.noerr_ex);
 		goto fail;
 	}
 	/* the group of an input */
@@ -5705,6 +5799,8 @@ macro_entry(const char *src, const char *path, const struct cf_opts *o,
 		}
 	}
 	r->points = (long)P.nok;
+	r->sampled = D.sampled;
+	r->domain = D.real_total;
 	r->nub = P.nub;
 	r->nnoerr = P.nnoerr;
 	if (P.nub)

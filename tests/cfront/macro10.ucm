@@ -1,0 +1,4 @@
+# a float global and a word of up to 12 letters: too many to run them all
+input gain float 0.5 4
+input argc 2 2
+input argv[1] str 1 12 'a' 'z'

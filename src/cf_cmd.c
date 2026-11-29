@@ -11,6 +11,7 @@
  * for zen4") reaches here through nlp.c's code-block hook.
  */
 #include <ctype.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -217,6 +218,21 @@ cmd_lower(const char *src, const char *path, const struct cf_opts *o)
 	cf_unit_free(&u);
 }
 
+/* a domain's size, as text */
+static const char *
+sizestr(double d)
+{
+	static char b[64];
+
+	if (isinf(d))
+		snprintf(b, sizeof b, "infinitely many inputs (floats)");
+	else if (d < 1e15)
+		snprintf(b, sizeof b, "%.0f inputs", d);
+	else
+		snprintf(b, sizeof b, "%.3g inputs", d);
+	return b;
+}
+
 /* the lines of b that a does not have, in order (a crude diff) */
 static void
 print_new_lines(const char *a, const char *b, int max)
@@ -247,12 +263,19 @@ arch_report(const char *src, const struct cf_arch *a, int apply,
     const struct cf_opts *o)
 {
 	printf("  %s: architecture rewrite%s: %s\n", a->entry, apply ? "" :
-	    o->macro ? " (not applied: the macro rewrite is cheaper)" :
-	    " (a hint: not applied, the option macro applies it)", a->steps);
+	    o->macro && a->sampled && !o->approx ? " (not applied: tested, not "
+	    "proved; approx applies it)" : o->macro ? " (not applied: the macro "
+	    "rewrite is cheaper)" : " (a hint: not applied, the option macro "
+	    "applies it)", a->steps);
 	if (a->library)
 		printf("    proof: as stated; priced over all %ld values of its "
 		    "parameter; cost %.1f -> %.1f cycles per call", a->points,
 		    a->cost0, a->cost1);
+	else if (a->sampled)
+		printf("    proof: each rewrite as stated, the whole program tested on "
+		    "%ld inputs sampled from the contract's %s (not exhaustive: "
+		    "approx applies it); cost %.1f -> %.1f cycles per run", a->points,
+		    sizestr(a->domain), a->cost0, a->cost1);
 	else
 		printf("    proof: each rewrite as stated, the whole program validated "
 		    "on all %ld inputs of the contract; cost %.1f -> %.1f cycles per "
@@ -301,7 +324,7 @@ macro_section(const char *src, const char *path, const struct cf_opts *o,
 		struct cf_arch *a = &ars[ka];
 		if (a->ok && (o->macro ? a->cost1 < a->cost0 :
 		    a->cost1 < 0.95 * (a->costn < a->cost0 ? a->costn : a->cost0))) {
-			int ap = o->macro && !arch_apply;
+			int ap = o->macro && !arch_apply && (!a->sampled || o->approx);
 			for (k = 0; k < n; k++)
 				if (m[k].ok && !strcmp(m[k].entry, a->entry) &&
 				    m[k].cost1 < a->cost1)
@@ -347,15 +370,23 @@ macro_section(const char *src, const char *path, const struct cf_opts *o,
 				    x->cost0, x->cost1, x->costn);
 			continue;
 		}
-		apply = o->macro && gain && !(arch_apply &&
-		    !strcmp(ar.entry, x->entry));
+		apply = o->macro && gain && (!x->sampled || o->approx) &&
+		    !(arch_apply && !strcmp(ar.entry, x->entry));
 		printf("  %s (line %d): macro rewrite%s: %s\n", x->entry, x->line,
-		    apply ? "" : o->macro ? " (not applied: not cheaper)" :
+		    apply ? "" : o->macro && x->sampled && !o->approx && gain ?
+		    " (not applied: tested, not proved; approx applies it)" :
+		    o->macro ? " (not applied: not cheaper)" :
 		    " (a hint: not applied, the option macro applies it)",
 		    x->summary);
-		printf("    proof: exhaustive over the contract (all %ld inputs run "
-		    "through both programs: translation validation); cost %.1f -> "
-		    "%.1f cycles per run", x->points, x->cost0, x->cost1);
+		if (x->sampled)
+			printf("    proof: none, tested: %ld inputs sampled from the "
+			    "contract's %s (its corners among them; fitted on half, "
+			    "all checked); cost %.1f -> %.1f cycles per run", x->points,
+			    sizestr(x->domain), x->cost0, x->cost1);
+		else
+			printf("    proof: exhaustive over the contract (all %ld inputs "
+			    "run through both programs: translation validation); cost "
+			    "%.1f -> %.1f cycles per run", x->points, x->cost0, x->cost1);
 		if (x->baseline && x->costn != x->cost0)
 			printf(" (c optimize alone: %.1f)", x->costn);
 		printf("\n");
@@ -374,7 +405,7 @@ macro_section(const char *src, const char *path, const struct cf_opts *o,
 		rep_int("line", x->line);
 		rep_bool("applied", apply);
 		rep_str("what", x->summary);
-		rep_str("proof", "exhaustive");
+		rep_str("proof", x->sampled ? "tested" : "exhaustive");
 		rep_int("inputs", x->points);
 		rep_int("undefined", x->nub);
 		rep_int("unchecked_errors", x->nnoerr);

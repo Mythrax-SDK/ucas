@@ -1206,3 +1206,76 @@ optimised C:
   	}
   }
   
+> c optimize cfront/macro10.c nofile contract cfront/macro10.ucm macro
+c optimize: 2 functions, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v3
+  scale (line 7): no cheaper form: lowered: 2 inputs, cost 4.0
+  main (line 12): not lowered: line 12: a parameter that is not an integer or a float (argv)
+  main: architecture rewrite (not applied: tested, not proved; approx applies it): hoist strlen(buf) out of the loop at line 18 (it returned the same value all through each run of the loop) (tested on the sample); stack: the malloc of 64 bytes at line 15 becomes a buffer of main (its objects never outlive it) (tested on the sample)
+    proof: each rewrite as stated, the whole program tested on 8192 inputs sampled from the contract's infinitely many inputs (floats) (not exhaustive: approx applies it); cost 548.5 -> 437.2 cycles per run
+    changed lines (not applied):
+      	union { long double ucas_a; void *ucas_p; unsigned char ucas_b[64]; } ucas_hs0;
+      	char *buf = ((void *)ucas_hs0.ucas_b);
+      	{ unsigned long ucas_h2 = strlen(buf); for (i = 0; i < (int)ucas_h2; i++)
+      			n++; }
+      	(void)0;
+  macro rewrite of main: not done: more than 64 kinds of behaviour (the traces' shapes)
+optimised C:
+  /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
+  #include <stdio.h>
+  #include <stdlib.h>
+  #include <string.h>
+  
+  extern double gain;
+  /* a float input: the scale factor, and a word too long to enumerate */
+  static double scale(double x, double k)
+  {
+  	return x * k;
+  }
+  
+  int main(int argc, char **argv)
+  {
+  	double k = gain;
+  	char *buf = malloc(64);
+  	int n = 0, i;
+  	strcpy(buf, argv[1]);
+  	for (i = 0; i < (int)strlen(buf); i++)
+  		if (buf[i] == 'e')
+  			n++;
+  	printf("%d e, %.3f\n", n, scale(n, k));
+  	free(buf);
+  	return 0;
+  }
+> c optimize cfront/macro10.c nofile contract cfront/macro10.ucm macro approx
+c optimize: 2 functions, 0 rewrites proved (0 exhaustive, 0 by SAT) for x86-64-v3
+  scale (line 7): no cheaper form: lowered: 2 inputs, cost 4.0
+  main (line 12): not lowered: line 12: a parameter that is not an integer or a float (argv)
+  main: architecture rewrite: hoist strlen(buf) out of the loop at line 18 (it returned the same value all through each run of the loop) (tested on the sample); stack: the malloc of 64 bytes at line 15 becomes a buffer of main (its objects never outlive it) (tested on the sample)
+    proof: each rewrite as stated, the whole program tested on 8192 inputs sampled from the contract's infinitely many inputs (floats) (not exhaustive: approx applies it); cost 548.5 -> 437.2 cycles per run
+  macro rewrite of main: not done: more than 64 kinds of behaviour (the traces' shapes)
+optimised C:
+  /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
+  #include <stdio.h>
+  #include <stdlib.h>
+  #include <string.h>
+  
+  extern double gain;
+  /* a float input: the scale factor, and a word too long to enumerate */
+  static double scale(double x, double k)
+  {
+  	return x * k;
+  }
+  
+  int main(int argc, char **argv)
+  {
+  	union { long double ucas_a; void *ucas_p; unsigned char ucas_b[64]; } ucas_hs0;
+  	double k = gain;
+  	char *buf = ((void *)ucas_hs0.ucas_b);
+  	int n = 0, i;
+  	strcpy(buf, argv[1]);
+  	{ unsigned long ucas_h2 = strlen(buf); for (i = 0; i < (int)ucas_h2; i++)
+  		if (buf[i] == 'e')
+  			n++; }
+  	printf("%d e, %.3f\n", n, scale(n, k));
+  	(void)0;
+  	return 0;
+  }
