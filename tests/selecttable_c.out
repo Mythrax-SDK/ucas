@@ -1,0 +1,13 @@
+> c optimize nofile
+c optimize: 1 function, 1 rewrite proved (0 exhaustive, 1 by SAT) for x86-64-v3
+  estimated cost of the rewritten values on x86-64-v3: 8.5 -> 4.0 cycles
+  engines: find 1
+  want (line 1): the map of choice & 7 as a table in one constant (8 entries of 4 bits)
+    proof: sat (proved by SAT: 54 AIG nodes, 2 conflicts); cost 8.5 -> 4.0
+    engine: find; search: find: the map of choice & 7 as a table in one constant (8 entries of 4 bits), verified below like every candidate
+optimised C:
+  /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
+  #include <stdint.h>
+  unsigned want(unsigned choice) {
+  	return (unsigned int)((uint32_t)((uint32_t)(((uint32_t)((uint32_t)(((uint32_t)286340369u)) >> (((uint32_t)((uint32_t)(((uint32_t)((uint32_t)((choice)) & (uint32_t)(((uint32_t)7u))))) << (((uint32_t)2u)))))))) & (uint32_t)(((uint32_t)15u))));
+  }

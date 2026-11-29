@@ -64,6 +64,8 @@ struct idrw_lut {
 };
 nid idrw_lut(const int64_t *v, int K, int64_t lo, nid x, ty_t t, int maxw,
     struct idrw_lut *L);
+/* irw_cands' maps of one small-range value alone (cfront's find) */
+int irw_map_cands(const struct func *f, nid root, struct irw **out);
 /* x / d for x in [0, n] as (x M) >> s in u32: s, or 0 when none serves */
 int idrw_divk(uint64_t n, uint64_t d, uint64_t *m);
 int irw_cands(const struct func *f, nid root, struct irw **out);

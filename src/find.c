@@ -1460,6 +1460,8 @@ peephole(const struct func *f)
 	if (fquiet) {
 		/* for programs: every cheaper drop, unproved (the caller
 		 * proves what it takes) */
+		struct irw *r;
+		int nr;
 		nc = peep_cands(f->body, &c);
 		for (i = 0; i < nc; i++)
 			if (c[i].cost < base && quick_refines(f, c[i].e)) {
@@ -1468,6 +1470,24 @@ peephole(const struct func *f)
 				add_match(M_FORM, c[i].cost, c[i].e, strdup(w));
 			}
 		free(c);
+		/* a map of one small-range value as a table in one constant or
+		 * a multiply and a shift (idrw.c) */
+		nr = irw_map_cands(f, f->body, &r);
+		for (i = 0; i < nr; i++)
+			if (!r[i].nearmiss && !r[i].alt32 && icost(r[i].e) < base) {
+				/* "the map M of K as ...": the caller keeps 95
+				 * characters, so M goes */
+				const char *as = strstr(r[i].what, " as a "), *of = NULL,
+				    *p;
+				char w[sizeof r[i].what + 8];
+				for (p = r[i].what; as && (p = strstr(p, " of ")) != NULL &&
+				    p < as; p++)
+					of = p;
+				snprintf(w, sizeof w, "%s%s", of ? "the map" : "", of ? of :
+				    r[i].what);
+				add_match(M_FORM, icost(r[i].e), r[i].e, strdup(w));
+			}
+		irw_free(r, nr);
 		return;
 	}
 	notes_flush();

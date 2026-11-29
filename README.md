@@ -8191,7 +8191,7 @@ c optimize: 22 functions, 21 rewrites proved (6 exhaustive, 8 by SAT, 5 by algeb
 
 | engine | what it offers | certificate |
 |---|---|---|
-| `find` | find.c's forms (closed forms, peephole drops, per-case `(x*K + C) >> S` fits, the enumerated bank to cost 4) under the target's µarch model | none of its own (`search`): cfront's proof |
+| `find` | find.c's forms (closed forms, peephole drops, maps of one small-range value as a table in one constant or a multiply and a shift, per-case `(x*K + C) >> S` fits, the enumerated bank to cost 4) under the target's µarch model | none of its own (`search`): cfront's proof |
 | `gates` | a bitwise function of up to 6 words: its per-bit truth table, the minimal network over `x86bmi` (`c` without BMI); vpternlog for 3 words on AVX-512VL | minimality of the exhaustive search (gates.c) |
 | `alg` | the value's polynomial over Z (alg.c): expanded, by Horner, factored; `P / Q` cancelled when Q divides P | the factorisation multiplied back; only + - * (an identity of Z holds in Z/2^w); a division only where neither side wraps (sound intervals or signed overflow as UB) |
 | `ring` | `x * K == C` as `x == C K^-1` (mod 2^w, also for even K); `(a x + b) % m == c` as `x % m' == x0`; two congruences joined by the CRT; magic numbers (ring.c's `magic`) for u64 and i32 division | the inverse multiplied back; the linear congruence theorem with gcd and inverse; the CRT residues; Granlund-Montgomery's `m d = 2^k + e`, `e <= 2^s` |

@@ -8,8 +8,9 @@
  * its share of a CPU budget (option ebudget; engines all|find,gates,...):
  *
  *   find    the enumerative search (find.c): cheaper terms, the peephole
- *           drops, per-case (x*K + C) >> S fits; pext/pdep matches become
- *           the BMI2 instruction
+ *           drops, maps of one small-range value as a table in one
+ *           constant (idrw.c), per-case (x*K + C) >> S fits; pext/pdep
+ *           matches become the BMI2 instruction
  *   gates   bitwise functions of up to 6 word inputs: the per-bit truth
  *           table, its minimal network over the target's basis (gates.c:
  *           x86bmi, avx512 with vpternlog as one gate)

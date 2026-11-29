@@ -499,6 +499,28 @@ irw_cands(const struct func *f, nid root, struct irw **out)
 	return cnt;
 }
 
+int
+irw_map_cands(const struct func *f, nid root, struct irw **out)
+{
+	struct ivc c;
+	int cnt = 0, cap = 0;
+	jmp_buf saved;
+
+	*out = NULL;
+	if (!TY_ISINT(N.ty[root]))
+		return 0;
+	ivc_open(&c, f, root);
+	memcpy(saved, fail_jmp, sizeof saved);
+	note_mute++;
+	if (setjmp(fail_jmp) == 0)
+		idrw_maps(&c, root, out, &cnt, &cap);
+	memcpy(fail_jmp, saved, sizeof saved);
+	note_mute--;
+	notes_drop();
+	ivc_close(&c);
+	return cnt;
+}
+
 void
 irw_free(struct irw *r, int n)
 {

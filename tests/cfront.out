@@ -80,14 +80,14 @@
 > c optimize cfront/k1.c nofile budget 120
 c optimize: 4 functions, 4 rewrites proved (1 exhaustive, 2 by SAT, 1 by algebra) for x86-64-v3
   estimated cost of the rewritten values on x86-64-v3: 170.8 -> 40.2 cycles
-  engines: bound 1
+  engines: find 1
   popcount_loop (line 4): popcount(x)
     proof: sat (proved by SAT: 2017 AIG nodes, 0 conflicts); cost 94.0 -> 1.0
   classify (line 12): switch on c: a range check and the bit mask 0x1104111
     proof: sat (proved by SAT: 586 AIG nodes, 57 conflicts); cost 25.5 -> 6.0
-  clamp_avg (line 24): a comparison decided by a proved bound; a mask that never bites
+  clamp_avg (line 24): the map of u32(a) + u32(b) as a multiply and a shift in u32
     proof: exhaustive (exhaustive: 65536 inputs); cost 8.2 -> 3.5
-    engine: bound; lemma: the value is in [0, 255] (bound.c: f is nondecreasing in a, so take a = 0:;      u32(b) + 1 >> 1;    then it is nondecreasing in b, so take b = 0:;      0)
+    engine: find; search: find: the map of u32(a) + u32(b) as a multiply and a shift in u32, verified below like every candidate
   div64 (line 32): a 64-bit division on values below 2^32 done in 32 bits
     proof: algebra (intervals: dividend in [0, 65535], divisor in [1, 256], so the 32-bit quotient is exact; sampled inputs agree (SAT gave up)); cost 43.0 -> 29.8
 optimised C:
@@ -123,7 +123,7 @@ optimised C:
   
   uint32_t clamp_avg(uint8_t a, uint8_t b)
   {
-  	return (unsigned int)((uint32_t)((uint32_t)(((uint32_t)((uint32_t)(((uint32_t)((uint32_t)(((uint32_t)((a)))) + (uint32_t)(((uint32_t)((b))))))) + (uint32_t)(((uint32_t)1u))))) >> (((int32_t)1))));
+  	return (unsigned int)((uint32_t)((uint32_t)(((uint32_t)((uint32_t)(((uint32_t)((uint32_t)(((uint32_t)((a)))) + (uint32_t)(((uint32_t)((b))))))) + (uint32_t)(((uint32_t)1u))))) >> (((uint32_t)1u))));
   }
   
   uint64_t div64(uint64_t x, uint64_t y)
