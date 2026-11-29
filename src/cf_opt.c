@@ -3598,6 +3598,470 @@ try_body(uint32_t fn, uint32_t n, struct cf_emit *em)
 	return 1;
 }
 
+/*
+ * Unswitching (with macro): a loop that decides, at every iteration, on
+ * a variable it never changes (a switch on it, or a call of a function of
+ * this file that switches on or compares the parameter it is passed to)
+ * is copied once per value it is compared with, that value in place of
+ * the variable in the copy, inside a switch on the variable; the
+ * original loop is the default.  A loop of an interpreter over one
+ * operation per column (plan_run's scalar_int(op, ...)) then calls the
+ * operation's own case, which the compiler inlines and folds.  Partial
+ * evaluation (Futamura 1971; Jones, Gomard, Sestoft 1993) of the loop on
+ * each value of its selector.
+ */
+#define UNSW_MAXV 48		/* values of one selector: the copies */
+#define UNSW_MAXTOK 30000	/* tokens of all the copies together */
+
+struct unsw {
+	uint32_t sym;
+	int64_t v[UNSW_MAXV];
+	int nv, over, dispatch;
+	int pw, puns;		/* the selector's promoted type: the switch's */
+};
+
+static uint32_t
+unsw_strip(uint32_t n)
+{
+	struct cf_ast *A = &R.u->A;
+
+	while (n && A->kind[n] == CA_CAST && A->iv[n] == 1)
+		n = A->a[n];
+	return n;
+}
+
+/* n is the variable s, read */
+static int
+unsw_is(uint32_t n, uint32_t s)
+{
+	n = unsw_strip(n);
+	return n && R.u->A.kind[n] == CA_ID && (uint32_t)R.u->A.iv[n] == s;
+}
+
+/* an integer constant as written: a number, a character, an enum
+ * constant (the parser's numbers), negated */
+static int
+unsw_const(uint32_t n, int64_t *v)
+{
+	struct cf_ast *A = &R.u->A;
+	int neg = 0;
+
+	n = unsw_strip(n);
+	if (n && A->kind[n] == CA_NEG) {
+		neg = 1;
+		n = unsw_strip(A->a[n]);
+	}
+	if (!n || (A->kind[n] != CA_NUM && A->kind[n] != CA_CHARLIT) ||
+	    !ct_is_int(A->ty[n]))
+		return 0;
+	*v = neg ? (int64_t)(0 - (uint64_t)A->iv[n]) : A->iv[n];
+	return 1;
+}
+
+static void
+unsw_add(struct unsw *U, int64_t v)
+{
+	int k;
+
+	/* as the switch converts its case (C99 6.8.4.2p5): two constants
+	 * that convert to one value are one case */
+	if (U->pw < 64) {
+		uint64_t m = ((uint64_t)1 << U->pw) - 1, x = (uint64_t)v & m;
+		if (!U->puns && (x >> (U->pw - 1)) & 1)
+			x |= ~m;
+		v = (int64_t)x;
+	}
+	for (k = 0; k < U->nv; k++)
+		if (U->v[k] == v)
+			return;
+	if (U->nv == UNSW_MAXV) {
+		U->over = 1;
+		return;
+	}
+	U->v[U->nv++] = v;
+}
+
+/* the node is inside the token range [t0, t1] */
+static int
+unsw_in(uint32_t n, uint32_t t0, uint32_t t1)
+{
+	return R.u->A.t0[n] >= t0 && R.u->A.t1[n] <= t1;
+}
+
+/* the AST's nodes by first token, so the nodes of a statement are one
+ * slice of it (a node that starts inside a statement ends inside it) */
+static uint32_t *unsw_ord, unsw_nord;
+static const struct cf_unit *unsw_unit;
+
+static int
+cmp_t0(const void *x, const void *y)
+{
+	uint32_t a = R.u->A.t0[*(const uint32_t *)x],
+	    b = R.u->A.t0[*(const uint32_t *)y];
+
+	return a < b ? -1 : a > b;
+}
+
+/* [*lo, *hi): the slice of unsw_ord whose nodes start in [t0, t1] */
+static void
+unsw_slice(uint32_t t0, uint32_t t1, uint32_t *lo, uint32_t *hi)
+{
+	struct cf_ast *A = &R.u->A;
+	uint32_t a = 0, b = unsw_nord;
+
+	if (unsw_unit != R.u || unsw_nord != A->n - 1) {
+		uint32_t n;
+		free(unsw_ord);
+		unsw_nord = A->n - 1;
+		unsw_ord = xmalloc(((size_t)unsw_nord + 1) * sizeof *unsw_ord);
+		for (n = 1; n < A->n; n++)
+			unsw_ord[n - 1] = n;
+		xsort(unsw_ord, unsw_nord, sizeof *unsw_ord, cmp_t0);
+		unsw_unit = R.u;
+	}
+	while (a < b) {		/* the first that starts at t0 or later */
+		uint32_t m = a + (b - a) / 2;
+		if (A->t0[unsw_ord[m]] < t0)
+			a = m + 1;
+		else
+			b = m;
+	}
+	*lo = a;
+	b = unsw_nord;
+	while (a < b) {		/* the first that starts after t1 */
+		uint32_t m = a + (b - a) / 2;
+		if (A->t0[unsw_ord[m]] <= t1)
+			a = m + 1;
+		else
+			b = m;
+	}
+	*hi = a;
+}
+
+/* the case n belongs to the switch sw, not to one nested inside it */
+static int
+unsw_own_case(uint32_t sw, uint32_t n)
+{
+	struct cf_ast *A = &R.u->A;
+	uint32_t b = A->b[sw], lo, hi, i;
+
+	if (!unsw_in(n, A->t0[b], A->t1[b]))
+		return 0;
+	unsw_slice(A->t0[b], A->t1[b], &lo, &hi);
+	for (i = lo; i < hi; i++) {
+		uint32_t q = unsw_ord[i];
+		if (q != sw && A->kind[q] == CA_SWITCH && unsw_in(q, A->t0[b],
+		    A->t1[b]) && unsw_in(n, A->t0[A->b[q]], A->t1[A->b[q]]))
+			return 0;
+	}
+	return 1;
+}
+
+/* the values s is compared with in [t0, t1]: the cases of the switches on
+ * it, and == and != with a constant; *sw: a switch on it was seen */
+static void
+unsw_values(uint32_t s, uint32_t t0, uint32_t t1, struct unsw *U, int *sw)
+{
+	struct cf_ast *A = &R.u->A;
+	uint32_t lo, hi, i, j, l2, h2;
+
+	unsw_slice(t0, t1, &lo, &hi);
+	for (i = lo; i < hi; i++) {
+		uint32_t n = unsw_ord[i];
+		int64_t v;
+		if (!unsw_in(n, t0, t1))
+			continue;
+		if (A->kind[n] == CA_SWITCH && unsw_is(A->a[n], s)) {
+			uint32_t b = A->b[n];
+			*sw = 1;
+			unsw_slice(A->t0[b], A->t1[b], &l2, &h2);
+			for (j = l2; j < h2; j++)
+				if (A->kind[unsw_ord[j]] == CA_CASE &&
+				    unsw_own_case(n, unsw_ord[j]))
+					unsw_add(U, A->iv[unsw_ord[j]]);
+		} else if (A->kind[n] == CA_BIN && (A->iv[n] == CO_EQ ||
+		    A->iv[n] == CO_NE)) {
+			if (unsw_is(A->a[n], s) && unsw_const(A->b[n], &v))
+				unsw_add(U, v);
+			else if (unsw_is(A->b[n], s) && unsw_const(A->a[n], &v))
+				unsw_add(U, v);
+		} else if ((A->kind[n] == CA_COND || A->kind[n] == CA_IF ||
+		    A->kind[n] == CA_LNOT) && unsw_is(A->a[n], s))
+			unsw_add(U, 0);	/* read as a truth value */
+	}
+}
+
+/* s is written in [t0, t1]: assigned, incremented, decremented or its
+ * address taken */
+static int
+unsw_written(uint32_t s, uint32_t t0, uint32_t t1)
+{
+	struct cf_ast *A = &R.u->A;
+	uint32_t lo, hi, i;
+
+	unsw_slice(t0, t1, &lo, &hi);
+	for (i = lo; i < hi; i++) {
+		uint32_t n = unsw_ord[i];
+		int k = A->kind[n];
+		if ((k == CA_ASSIGN || k == CA_POSTINC || k == CA_POSTDEC ||
+		    k == CA_PREINC || k == CA_PREDEC || k == CA_ADDR) &&
+		    unsw_in(n, t0, t1) && unsw_is(A->a[n], s))
+			return 1;
+	}
+	return 0;
+}
+
+/* a function of this file whose parameter k selects: a switch on it or
+ * a comparison with a constant, and it is never written there; its
+ * values go to U */
+static int
+unsw_callee(uint32_t call, uint32_t k, struct unsw *U)
+{
+	struct cf_unit *u = R.u;
+	struct cf_ast *A = &u->A;
+	uint32_t callee = unsw_strip(A->a[call]), s, fn, ps;
+	int sw = 0, nv0 = U->nv;
+
+	if (A->kind[callee] != CA_ID)
+		return 0;
+	s = (uint32_t)A->iv[callee];
+	fn = u->S.decl[s];
+	if (u->S.kind[s] != CS_FUNC || fn == 0 || A->kind[fn] != CA_FUNC ||
+	    k >= A->d[fn])
+		return 0;
+	ps = A->lst[A->c[fn] + k];
+	if (u->S.addr_taken[ps] || unsw_written(ps, A->t0[fn], A->t1[fn]))
+		return 0;
+	unsw_values(ps, A->t0[fn], A->t1[fn], U, &sw);
+	return sw || U->nv > nv0;
+}
+
+/* the loop can be copied: no label, no case of a switch outside it, no
+ * static local (each copy would have its own) */
+static int
+unsw_copyable(uint32_t loop)
+{
+	struct cf_unit *u = R.u;
+	struct cf_ast *A = &u->A;
+	uint32_t t0 = A->t0[loop], t1 = A->t1[loop], lo, hi, i, q;
+
+	unsw_slice(t0, t1, &lo, &hi);
+	for (i = lo; i < hi; i++) {
+		uint32_t n = unsw_ord[i];
+		int k = A->kind[n], inside = 0;
+		if (!unsw_in(n, t0, t1))
+			continue;
+		if (k == CA_LABEL)
+			return 0;
+		if (k == CA_DECL && u->S.kind[A->iv[n]] == CS_LOCAL &&
+		    u->S.stclass[A->iv[n]] == 's')
+			return 0;
+		if (k != CA_CASE && k != CA_DEFAULT)
+			continue;
+		for (q = lo; q < hi && !inside; q++)
+			inside = A->kind[unsw_ord[q]] == CA_SWITCH &&
+			    unsw_in(unsw_ord[q], t0, t1) && unsw_in(n,
+			    A->t0[A->b[unsw_ord[q]]], A->t1[A->b[unsw_ord[q]]]);
+		if (!inside)
+			return 0;
+	}
+	return 1;
+}
+
+/* the C name of an integer type, for the casts of the constants */
+static int
+unsw_tyname(uint32_t t, struct sbuf *b)
+{
+	ty_t ut;
+
+	t = ct_unqual(t);
+	if (CT.kind[t] == CT_BOOL) {
+		sb_puts(b, "_Bool");
+		return 1;
+	}
+	ut = ct_to_ucas(t);
+	if (!ct_is_int(t) || ut == 0 || TYW(ut) > 64)
+		return 0;
+	if (CT.kind[t] == CT_SBITINT || CT.kind[t] == CT_UBITINT)
+		sb_printf(b, "%s_BitInt(%d)", TYK(ut) == K_UINT ? "unsigned " :
+		    "", TYW(ut));
+	else
+		sb_printf(b, "%s%s", TYK(ut) == K_UINT ? "unsigned " : "",
+		    TYW(ut) == 8 ? "char" : TYW(ut) == 16 ? "short" :
+		    TYW(ut) == 32 ? "int" : "long long");
+	if (TYW(ut) == 8 && TYK(ut) == K_SINT)
+		sb_clear(b), sb_puts(b, "signed char");
+	return 1;
+}
+
+static void
+unsw_lit(struct sbuf *b, int64_t v)
+{
+	if (v >= INT32_MIN && v <= INT32_MAX)
+		sb_printf(b, "%lld", (long long)v);
+	else if (v == INT64_MIN)
+		sb_puts(b, "(-9223372036854775807LL - 1)");
+	else
+		sb_printf(b, "%lldLL", (long long)v);
+}
+
+static int
+cmp_u32(const void *x, const void *y)
+{
+	uint32_t a = *(const uint32_t *)x, b = *(const uint32_t *)y;
+
+	return a < b ? -1 : a > b;
+}
+
+static int
+try_unswitch(uint32_t fn, uint32_t loop, struct cf_emit *em)
+{
+	struct cf_unit *u = R.u;
+	struct cf_ast *A = &u->A;
+	uint32_t t0 = A->t0[loop], t1 = A->t1[loop], n, from, to, best = NOTOK;
+	uint32_t lo, hi, i;
+	uint32_t *use = NULL;
+	struct unsw U, Ub;
+	struct sbuf out = {0}, ty = {0}, before = {0};
+	struct cf_rewrite *w;
+	int nuse = 0, k, j, hasgoto = 0;
+	char why[200];
+
+	(void)em;
+	if (!R.o->macro || !cf_span(u, loop, &from, &to) ||
+	    !unsw_copyable(loop))
+		return 0;
+	unsw_slice(A->t0[fn], A->t1[fn], &lo, &hi);
+	for (i = lo; i < hi; i++)
+		if (A->kind[unsw_ord[i]] == CA_LABEL ||
+		    A->kind[unsw_ord[i]] == CA_GOTO)
+			hasgoto = 1;
+	memset(&Ub, 0, sizeof Ub);
+	/* each variable read in the loop as a selector; the one with the
+	 * most values */
+	unsw_slice(t0, t1, &lo, &hi);
+	for (i = lo; i < hi; i++) {
+		uint32_t s, d, c, q, i2, l2, h2;
+		int sw = 0;
+		n = unsw_ord[i];
+		if (A->kind[n] != CA_ID || !unsw_in(n, t0, t1))
+			continue;
+		s = (uint32_t)A->iv[n];
+		if (s == Ub.sym && Ub.nv)
+			continue;
+		d = u->S.decl[s];
+		/* a parameter, or a local declared before the loop with an
+		 * initializer (read before the loop, it holds a value), in a
+		 * function no goto can jump into */
+		if ((u->S.kind[s] != CS_PARAM && u->S.kind[s] != CS_LOCAL) ||
+		    u->S.addr_taken[s] || (CT.qual[u->S.ty[s]] & CQ_VOLATILE) ||
+		    !ct_is_int(u->S.ty[s]) || cf_is_macro(u, u->S.name[s]))
+			continue;
+		if (u->S.kind[s] == CS_LOCAL && (hasgoto || d == 0 ||
+		    A->kind[d] != CA_DECL || A->a[d] == 0 || A->t1[d] >= t0 ||
+		    u->S.stclass[s] == 's'))
+			continue;
+		if (unsw_written(s, t0, t1))
+			continue;
+		memset(&U, 0, sizeof U);
+		U.sym = s;
+		{
+			ty_t pt = ct_to_ucas(ct_promote(u->S.ty[s]));
+			if (pt == 0 || TYW(pt) > 64)
+				continue;
+			U.pw = TYW(pt);
+			U.puns = TYK(pt) == K_UINT;
+		}
+		unsw_values(s, t0, t1, &U, &sw);
+		U.dispatch = sw;
+		/* the calls that pass it on to a function that decides */
+		unsw_slice(t0, t1, &l2, &h2);
+		for (i2 = l2; i2 < h2; i2++) {
+			c = unsw_ord[i2];
+			if (A->kind[c] != CA_CALL || !unsw_in(c, t0, t1))
+				continue;
+			for (q = 0; q < A->c[c]; q++)
+				if (unsw_is(A->lst[A->b[c] + q], s) &&
+				    unsw_callee(c, q, &U))
+					U.dispatch = 1;
+		}
+		if (U.dispatch && !U.over && U.nv > Ub.nv)
+			Ub = U;
+	}
+	if (Ub.nv == 0)
+		return 0;
+	if ((uint64_t)(t1 - t0 + 1) * (uint64_t)(Ub.nv + 1) > UNSW_MAXTOK) {
+		if (R.o->trace)
+			printf("trace: unswitch (line %u): %d copies of %u tokens: "
+			    "over the %d tokens a loop may grow to\n", fn_line(loop),
+			    Ub.nv + 1, t1 - t0 + 1, UNSW_MAXTOK);
+		return 0;
+	}
+	if (!unsw_tyname(u->S.ty[Ub.sym], &ty))
+		return 0;
+	/* the reads of the selector that are text of their own */
+	unsw_slice(t0, t1, &lo, &hi);
+	for (i = lo; i < hi; i++) {
+		uint32_t f, t;
+		n = unsw_ord[i];
+		if (A->kind[n] != CA_ID || (uint32_t)A->iv[n] != Ub.sym ||
+		    !unsw_in(n, t0, t1) || !cf_span(u, n, &f, &t) || f < from ||
+		    t > to)
+			continue;
+		use = xrealloc(use, (size_t)(nuse + 1) * 2 * sizeof *use);
+		use[2 * nuse] = f;
+		use[2 * nuse + 1] = t;
+		nuse++;
+	}
+	/* by start: two reads never overlap */
+	xsort(use, (size_t)nuse, 2 * sizeof *use, cmp_u32);
+	best = Ub.sym;
+	sb_printf(&out, "switch (%s) {\n", sym_str(u->S.name[best]));
+	for (k = 0; k <= Ub.nv; k++) {
+		uint32_t pos = from;
+		if (k < Ub.nv) {
+			sb_puts(&out, "case ");
+			unsw_lit(&out, Ub.v[k]);
+			sb_puts(&out, ": {\n");
+			for (j = 0; j < nuse; j++) {
+				sb_printf(&out, "%.*s((%s)", (int)(use[2 * j] - pos),
+				    u->ftext[0] + pos, ty.p);
+				unsw_lit(&out, Ub.v[k]);
+				sb_puts(&out, ")");
+				pos = use[2 * j + 1];
+			}
+		} else
+			sb_puts(&out, "default: {\n");
+		sb_printf(&out, "%.*s\n} break;\n", (int)(to - pos),
+		    u->ftext[0] + pos);
+	}
+	sb_puts(&out, "}");
+	sb_printf(&before, "%.*s", (int)(to - from), u->ftext[0] + from);
+	w = add_rw("unswitch", (int)fn_line(loop));
+	w->before = before.p;
+	w->after = strdup(out.p);
+	snprintf(why, sizeof why, "the loop copied for each of the %d values "
+	    "%s selects on, %s replaced by the value in its copy; the original "
+	    "loop for any other value", Ub.nv, sym_str(u->S.name[best]),
+	    sym_str(u->S.name[best]));
+	w->steps = strdup(why);
+	w->proof = CF_PROOF_STRUCT;
+	snprintf(w->proof_text, sizeof w->proof_text, "%s is a %s the loop "
+	    "never writes and whose address is never taken: in the copy for a "
+	    "value it equals that value at every read (C99 6.8.4.2: the switch "
+	    "enters the copy whose case equals it), and the default is the "
+	    "loop as it was", sym_str(u->S.name[best]),
+	    u->S.kind[best] == CS_PARAM ? "parameter" : "local");
+	w->cost_note = strdup("a decision per iteration -> one per loop");
+	w->cost_before = w->cost_after = 0;
+	w->applied = 1;
+	add_repl(from, to, out.p, R.fnstart);
+	free(out.p);
+	free(ty.p);
+	free(use);
+	return 1;
+}
+
 static void
 visit_stmt(uint32_t fn, uint32_t n, struct cf_emit *em)
 {
@@ -3627,20 +4091,23 @@ visit_stmt(uint32_t fn, uint32_t n, struct cf_emit *em)
 	case CA_WHILE:
 		if (loop_hook && loop_hook(R.u, fn, n, em))
 			return;
-		if (try_strlen(fn, n, em))
+		if (try_strlen(fn, n, em) || try_unswitch(fn, n, em))
 			return;
 		visit_expr(fn, u->A.a[n], em);
 		if (!try_body(fn, n, em))
 			visit_stmt(fn, u->A.b[n], em);
 		return;
 	case CA_DO:
+		if (try_unswitch(fn, n, em))
+			return;
 		visit_stmt(fn, u->A.a[n], em);
 		visit_expr(fn, u->A.b[n], em);
 		return;
 	case CA_FOR:
 		if (loop_hook && loop_hook(R.u, fn, n, em))
 			return;
-		if (try_strlen(fn, n, em) || try_vectorise(fn, n, em))
+		if (try_strlen(fn, n, em) || try_vectorise(fn, n, em) ||
+		    try_unswitch(fn, n, em))
 			return;
 		visit_stmt(fn, u->A.a[n], em);
 		visit_expr(fn, u->A.b[n], em);
