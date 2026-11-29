@@ -247,7 +247,8 @@ ty_parse(const char *s, size_t n, ty_t *out)
 		*out = TY_REAL;
 		return 1;
 	}
-	if (!strcmp(w, "f16")) {
+	if (!strcmp(w, "f16") || !strcmp(w, "half") ||
+	    !strcmp(w, "float16_t") || !strcmp(w, "_Float16")) {
 		*out = TY_F16;
 		return 1;
 	}

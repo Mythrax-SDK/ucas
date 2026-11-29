@@ -1,0 +1,41 @@
+# IEEE binary16 (f16, half, float16_t): GLSL mediump/lowp on fp16 ALUs.
+# Every f16 domain is small enough to run exhaustively.
+
+# literals: 1.5hf is an f16; rounding, overflow at 65520, ties to even
+1.5hf + 2.0hf
+65504.0hf + 15.0hf
+2049.0hf
+2051.0hf
+0.1hf
+asuint(1.0hf)
+asuint(-0.0hf)
+asuint(65504.0hf)
+# fused: (1 + 2^-10)^2 - (1 + 2^-9) = 2^-20 (a subnormal); unfused it is 0
+fma(1.0009765625hf, 1.0009765625hf, -1.001953125hf)
+1.0009765625hf * 1.0009765625hf - 1.001953125hf
+
+# the bit patterns round-trip (NaN aside)
+rt(x: u16) = asfloat(x) == asfloat(x) ? asuint(asfloat(x)) - x : 0
+range rt
+c(x: u16) = asfloat(x)
+range c
+
+# the fast inverse square root at half precision: the magic is 0x59bb
+rsqrt(x: f16 in 0.01..100) = 1/sqrt(x)
+guess(x: f16, K: u16) = asfloat(K - (asuint(x) >> 1))
+fit guess ~ rsqrt
+find rsqrt 2
+quake(x: f16) = y * (1.5hf - 0.5hf * x * y * y)
+  where y = asfloat(0x59bb - (asuint(x) >> 1))
+error quake ~ rsqrt
+
+# f16 rounds where f32 would not
+s(x: f16 in 1..2) = x + 0.0001 - x
+range s
+wrap rsqrt
+d(x: f16 in -1..1) = 1 / x
+wrap d
+
+# mixed widths: the wider float wins
+mx(x: f16, y: f32) = x + y
+mx(1.0hf, 0.0001f)

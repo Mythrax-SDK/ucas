@@ -237,6 +237,12 @@ lex(struct toks *t, const char *src)
 				    memchr(s + st, '.', i - st) != NULL &&
 				    !isalnum(s[i + 1]) && s[i + 1] != '_')
 					i++;
+				/* GLSL float16_t suffix: 1.5hf is an f16 */
+				else if ((s[i] == 'h' || s[i] == 'H') &&
+				    (s[i + 1] == 'f' || s[i + 1] == 'F') &&
+				    memchr(s + st, '.', i - st) != NULL &&
+				    !isalnum(s[i + 2]) && s[i + 2] != '_')
+					i += 2;
 			}
 			push(t, T_NUM, st, i - st, fl);
 		} else if (isalpha(c) || c == '_') {

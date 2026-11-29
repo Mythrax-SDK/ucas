@@ -284,6 +284,10 @@ number(struct P *p)
 	    !(buf[0] == '0' && (buf[1] == 'x' || buf[1] == 'X'))) {
 		f32 = 1;
 		buf[--j] = 0;
+		if (j > 1 && (buf[j - 1] == 'h' || buf[j - 1] == 'H')) {
+			f32 = 2;	/* 1.5hf: f16 */
+			buf[--j] = 0;
+		}
 	}
 	errno = 0;
 	if (buf[0] == '0' && (buf[1] == 'x' || buf[1] == 'X'))
@@ -320,7 +324,7 @@ number(struct P *p)
 			 * the same double; NF_DECIMAL cannot leak onto those. */
 			c = mk_const_r_decimal(d);
 			if (f32)
-				return mk_cast(TY_F32, c);
+				return mk_cast(f32 == 2 ? TY_F16 : TY_F32, c);
 			return c;
 		}
 		v = strtoull(buf, NULL, 10);
