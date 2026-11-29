@@ -65,6 +65,7 @@ struct arch_cand {
 	char what[300];
 	int kind;		/* 0 tabulate, 1 re-encode, 2 stack */
 	int proved_all;		/* proved for every input */
+	int narr;		/* re-encode: arrays laid out anew */
 };
 
 static uint32_t
@@ -590,10 +591,11 @@ enum_type(const struct arch_enum *e)
 
 	if (!e->tag)
 		return NOTOK;
-	for (t = 0; t < CT.n; t++)
-		if (CT.kind[t] == CT_ENUM && CT.tag[t] == e->tag &&
-		    ct_unqual(t) == t)
-			return t;
+	/* this unit's tag (CT is shared by every unit parsed) */
+	for (t = 0; t < SM.n; t++)
+		if (SM.kind[t] == CS_TYPEDEF && SM.name[t] == e->tag &&
+		    CT.kind[SM.ty[t]] == CT_ENUM)
+			return ct_unqual(SM.ty[t]);
 	return NOTOK;
 }
 
@@ -624,6 +626,43 @@ cases_named(uint32_t sw, const struct arch_enum *e)
 }
 
 /*
+ * The global arrays of the file indexed only by e's values (every use
+ * `a[v]` with v one of them), with an initializer of plain elements:
+ * they are re-laid out with the enum (a'[new(k)] = a[old(k)]).
+ */
+#define AR_MAXA 16
+static int
+enum_arrays(const struct arch_enum *e, uint32_t *arr, int max)
+{
+	uint32_t g, n;
+	int na = 0;
+
+	for (g = 0; g < SM.n && na < max; g++) {
+		uint32_t d = SM.decl[g], in, k;
+		int ok = 1, used = 0;
+		if (SM.kind[g] != CS_GLOBAL || CT.kind[SM.ty[g]] != CT_ARRAY || !d ||
+		    AM.kind[d] != CA_DECL || !(in = AM.a[d]) ||
+		    AM.kind[in] != CA_INIT || M.u->tk.file[AM.t0[d]] != 0)
+			continue;
+		for (k = 0; k < AM.b[in]; k++)
+			if (AM.d[AM.lst[AM.a[in] + k]])
+				ok = 0;
+		for (n = 1; n < AM.n && ok; n++) {
+			uint32_t p = M.par[n];
+			if (AM.kind[n] != CA_ID || (uint32_t)AM.iv[n] != g)
+				continue;
+			if (AM.kind[p] != CA_INDEX || AM.a[p] != n ||
+			    !enum_valued(AM.b[p], e))
+				ok = 0;
+			used = 1;
+		}
+		if (ok && used)
+			arr[na++] = g;
+	}
+	return na;
+}
+
+/*
  * Every use of e's values is nominal: compared for equality with one
  * another, switched on (with cases named by e's constants), returned
  * from a function that returns only them, stored in or passed to its
@@ -633,7 +672,8 @@ cases_named(uint32_t sw, const struct arch_enum *e)
 static int
 nominal_uses(const struct arch_enum *e, char *why, size_t wn)
 {
-	uint32_t n, et = enum_type(e);
+	uint32_t n, et = enum_type(e), arr[AR_MAXA];
+	int narr = enum_arrays(e, arr, AR_MAXA);
 
 	for (n = 1; n < AM.n; n++) {
 		uint32_t p, q = n;
@@ -686,9 +726,21 @@ nominal_uses(const struct arch_enum *e, char *why, size_t wn)
 			if (AM.a[p] == q)
 				continue;
 			break;
+		case CA_INDEX:
+			if (AM.b[p] == q && AM.kind[AM.a[p]] == CA_ID) {
+				int z;
+				for (z = 0; z < narr; z++)
+					if (arr[z] == (uint32_t)AM.iv[AM.a[p]])
+						goto fine;
+			}
+			break;
 		}
-		snprintf(why, wn, "line %u uses a value of the enum as a number",
-		    M.u->tk.line[AM.t0[p ? p : n]]);
+		snprintf(why, wn, "line %u uses a value of the enum as a number "
+		    "(%s)", M.u->tk.line[AM.t0[p ? p : n]], AM.kind[p] == CA_BIN ?
+		    "an arithmetic or ordering operator, or a comparison with a "
+		    "value that is not the enum's" : AM.kind[p] == CA_INDEX ?
+		    "an index" : AM.kind[p] == CA_CALL ? "an argument of another "
+		    "type" : "a context that sees the number");
 		return 0;
 fine:
 		;
@@ -788,12 +840,83 @@ prop_reencode(const char *src, const struct arch_enum *e, uint32_t s,
 		char_or_num(&b, nv[k]);
 	}
 	sb_puts(&b, " }");
-	cd->src = splice(src, from, to, b.p);
+	{
+		/* the enum, and the arrays indexed by it laid out anew */
+		struct arch_edit ed[1 + 2 * AR_MAXA];
+		uint32_t arr[AR_MAXA];
+		int narr = enum_arrays(e, arr, AR_MAXA), ne = 0, z, bad = 0;
+		int64_t top = 0;
+		ed[ne].from = from;
+		ed[ne].to = to;
+		ed[ne++].with = strdup(b.p);
+		for (k = 0; k < e->n; k++)
+			top = nv[k] > top ? nv[k] : top;
+		for (z = 0; z < narr && !bad; z++) {
+			uint32_t d = SM.decl[arr[z]], in = AM.a[d], t, lbk = 0, rbk = 0,
+			    f0, f1, i0, i1;
+			struct sbuf it = {0};
+			int64_t j;
+			for (t = AM.t0[d]; t < AM.t0[in]; t++) {
+				size_t l;
+				const char *tx = cf_tok_text(M.u, t, &l);
+				if (l == 1 && tx[0] == '[' && !lbk)
+					lbk = t;
+				else if (l == 1 && tx[0] == ']' && lbk && !rbk)
+					rbk = t;
+			}
+			if (!lbk || !rbk || !tok_span(lbk, &dummy, &f0) ||
+			    !tok_span(rbk, &f1, &dummy) || !cf_span(M.u, in, &i0, &i1)) {
+				bad = 1;
+				break;
+			}
+			{
+				char sz[32];
+				snprintf(sz, sizeof sz, "%lld", (long long)top + 1);
+				ed[ne].from = f0;
+				ed[ne].to = f1;
+				ed[ne++].with = strdup(sz);
+			}
+			sb_puts(&it, "{");
+			for (j = 0; j <= top; j++) {
+				int src_ix = -1;
+				for (k = 0; k < e->n; k++)
+					if (nv[k] == j && val[k] >= 0 && val[k] < AM.b[in])
+						src_ix = (int)val[k];
+				sb_puts(&it, j ? ", " : " ");
+				if (j % 8 == 7)
+					sb_puts(&it, "\n\t");
+				if (src_ix >= 0) {
+					uint32_t el = AM.lst[AM.a[in] + src_ix], e0, e1;
+					if (!cf_span(M.u, el, &e0, &e1)) {
+						bad = 1;
+						break;
+					}
+					sb_printf(&it, "%.*s", (int)(e1 - e0), M.u->ftext[0] + e0);
+				} else
+					sb_puts(&it, "0");
+			}
+			sb_puts(&it, " }");
+			ed[ne].from = i0;
+			ed[ne].to = i1;
+			ed[ne++].with = it.p;
+		}
+		cd->src = bad ? NULL : splice_n(src, ed, ne);
+		for (z = 0; z < ne; z++)
+			free(ed[z].with);
+		if (!cd->src)
+			goto no;
+		if (narr) {
+			size_t l = strlen(cd->what);
+			(void)l;
+		}
+		cd->narr = narr;
+	}
 	cd->kind = 1;
 	cd->proved_all = !validated;
 	snprintf(cd->what, sizeof cd->what, "re-encode the enum of %s: %d "
-	    "constant%s take the code %s makes them from", sym_str(SM.name[
-	    e->sym[0]]), nsing, nsing == 1 ? "" : "s", fname);
+	    "constant%s take the code %s makes them from%s", sym_str(SM.name[
+	    e->sym[0]]), nsing, nsing == 1 ? "" : "s", fname, cd->narr ?
+	    " (the arrays indexed by it laid out anew)" : "");
 	free(b.p);
 	free(val);
 	free(nv);
@@ -896,9 +1019,10 @@ type_box(uint32_t t, int64_t *lo, int64_t *hi)
  * meanwhile.
  */
 static char *
-resynth(const char *src, const char *path, const struct cf_opts *o,
+resynth2(const char *src, const char *path, const struct cf_opts *o,
     const struct mc_contract *base, const char *fname, int np,
-    char pnames[][64], const int64_t *lo, const int64_t *hi, double *cost)
+    char pnames[][64], const int64_t *lo, const int64_t *hi, double *cost,
+    double *cost0, double *costn, const char *baseline)
 {
 	struct mc_contract *cc = xmalloc(sizeof *cc);
 	struct cf_macro mr;
@@ -931,12 +1055,16 @@ resynth(const char *src, const char *path, const struct cf_opts *o,
 	memset(&VA, 0, sizeof VA);
 	memset(&BY, 0, sizeof BY);
 	memset(&OB, 0, sizeof OB);
-	cf_macro_baseline = NULL;
+	cf_macro_baseline = baseline;
 	macro_entry(src, path, o, cc, fname, &mr);
 	cf_macro_baseline = bl;
 	if (mr.ok) {
 		res = splice(src, mr.from, mr.to, mr.func);
 		*cost = mr.cost1;
+		if (cost0)
+			*cost0 = mr.cost0;
+		if (costn)
+			*costn = mr.costn;
 	}
 	cf_macro_free(&mr, 1);
 	reset_tables();
@@ -958,6 +1086,15 @@ resynth(const char *src, const char *path, const struct cf_opts *o,
 	free(so);
 	free(cc);
 	return res;
+}
+
+static char *
+resynth(const char *src, const char *path, const struct cf_opts *o,
+    const struct mc_contract *base, const char *fname, int np,
+    char pnames[][64], const int64_t *lo, const int64_t *hi, double *cost)
+{
+	return resynth2(src, path, o, base, fname, np, pnames, lo, hi, cost,
+	    NULL, NULL, NULL);
 }
 
 /* the parameters of fn: names and whole-type boxes */
@@ -1358,6 +1495,136 @@ arch_entry(const char *src, const char *path, const struct cf_opts *o,
 }
 
 /*
+ * A file with no main (a library): only what is proved for every input.
+ * An enum whose uses are all nominal is re-encoded for each classifier
+ * of it (one small-typed parameter, every return one of its constants),
+ * the classifier rebuilt for the new codes over its whole parameter
+ * type; priced over that type, against the classifier rebuilt with the
+ * old codes (the macro rewrite's own hint) and c optimize's.
+ */
+static int
+arch_library(const char *src, const char *path, const struct cf_opts *o,
+    const struct mc_contract *c, struct cf_arch *r, int max)
+{
+	struct cf_unit u;
+	struct arch_enum en[8];
+	int nen, k, n = 0;
+	char why[300];
+	struct {
+		uint32_t s;
+		int e;
+		char name[64], pn[1][64];
+		int64_t lo, hi;
+	} cl[16];
+	int ncl = 0, q;
+
+	if (!load_unit(&u, src, path, o, c->tail.p, why, sizeof why))
+		return 0;
+	entry_is_main = 0;
+	if (!prepare(&u, c, why, sizeof why)) {
+		cf_unit_free(&u);
+		return 0;
+	}
+	memset(&D, 0, sizeof D);
+	static_region();
+	M.t = o->t;
+	M.wrapv = o->wrapv;
+	nen = find_enums(en, 8);
+	for (k = 0; k < nen; k++) {
+		int f;
+		char w2[300];
+		if (!nominal_uses(&en[k], w2, sizeof w2)) {
+			if (o->trace)
+				printf("trace: architecture: the enum of %s is not re-encoded: "
+				    "%s\n", sym_str(SM.name[en[k].sym[0]]), w2);
+			continue;
+		}
+		for (f = 0; f < u.nfn && ncl < 16; f++) {
+			uint32_t fn = u.fns[f], s = (uint32_t)u.A.iv[fn];
+			int64_t lo[3], hi[3];
+			char pn[3][64];
+			if (u.tk.file[u.A.t0[fn]] != 0 || !returns_enum(fn, &en[k]) ||
+			    fn_box(fn, pn, lo, hi) != 1)
+				continue;
+			cl[ncl].s = s;
+			cl[ncl].e = k;
+			snprintf(cl[ncl].name, 64, "%s", sym_str(SM.name[s]));
+			snprintf(cl[ncl].pn[0], 64, "%s", pn[0]);
+			cl[ncl].lo = lo[0];
+			cl[ncl].hi = hi[0];
+			ncl++;
+		}
+	}
+	for (q = 0; q < ncl && n < max; q++) {
+		struct arch_cand cd;
+		char w2[300], *ns;
+		double c0 = -1, cn = -1, c1 = -1, cold = -1, cst;
+		char *plain;
+		memset(&cd, 0, sizeof cd);
+		/* the unit is the original's: re-prepared after each search */
+		if (!prepare(&u, c, why, sizeof why))
+			break;
+		memset(&D, 0, sizeof D);
+		static_region();
+		if (!prop_reencode(src, &en[cl[q].e], cl[q].s, cl[q].lo, cl[q].hi, 0,
+		    &cd, w2, sizeof w2)) {
+			if (o->trace)
+				printf("trace: architecture: no re-encoding for %s\n",
+				    cl[q].name);
+			continue;
+		}
+		plain = resynth2(src, path, o, c, cl[q].name, 1, cl[q].pn, &cl[q].lo,
+		    &cl[q].hi, &cold, &c0, &cn, cf_macro_baseline);
+		free(plain);
+		ns = resynth(cd.src, path, o, c, cl[q].name, 1, cl[q].pn, &cl[q].lo,
+		    &cl[q].hi, &c1);
+		if (!ns || c0 < 0) {
+			if (o->trace)
+				printf("trace: architecture: %s: the rebuild failed\n",
+				    cd.what);
+			free(ns);
+			free(cd.src);
+			continue;
+		}
+		memset(&r[n], 0, sizeof r[n]);
+		snprintf(r[n].entry, sizeof r[n].entry, "%s", cl[q].name);
+		{
+			struct sbuf st = {0};
+			sb_printf(&st, "%s, and %s rebuilt for the new codes (proved for "
+			    "every input: every use of the enum's values is nominal)",
+			    cd.what, cl[q].name);
+			if (cold >= 0)
+				sb_printf(&st, "; rebuilt with the old codes it costs %.1f",
+				    cold);
+			r[n].steps = st.p;
+		}
+		r[n].nsteps = 1;
+		r[n].text = ns;
+		if (getenv("UCAS_ARCH_DUMP")) {
+			FILE *fp = fopen(getenv("UCAS_ARCH_DUMP"), "w");
+			if (fp) {
+				fputs(ns, fp);
+				fclose(fp);
+			}
+		}
+		r[n].out = strdup(ns);
+		r[n].cost0 = c0;
+		r[n].costn = cn >= 0 ? cn : c0;
+		r[n].cost1 = c1;
+		/* it must beat the rebuild with the old codes too */
+		if (cold >= 0 && cold < r[n].costn)
+			r[n].costn = cold;
+		r[n].points = (long)(cl[q].hi - cl[q].lo + 1);
+		r[n].ok = 1;
+		r[n].library = 1;
+		n++;
+		free(cd.src);
+	}
+	cf_unit_free(&u);
+	return n;
+}
+
+/*
  * The architecture rewrites of the entries cf_macro would take (the
  * contract's, else main): up to max results.
  */
@@ -1396,6 +1663,12 @@ cf_arch(const char *src, const char *path, const struct cf_opts *o,
 		if (entry_sym(&u, "main") != NOTOK)
 			snprintf(ename, sizeof ename, "main");
 		cf_unit_free(&u);
+	}
+	if (!ename[0] && max >= 1) {
+		int n = arch_library(src, path, o, &c, r, max);
+		reset_tables();
+		sb_clear(&c.tail);
+		return n;
 	}
 	if (!ename[0] || max < 1) {
 		sb_clear(&c.tail);

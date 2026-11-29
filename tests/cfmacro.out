@@ -798,3 +798,98 @@ optimised C:
   }
 > c optimize cfront/macro6.c nofile contract cfront/macro6d.ucm macro
 error: c: contract line 1: input NAME LO HI
+> c optimize cfront/macro7.c nofile trace
+  trace: kind_of round 0: 82 candidates, cost 62.8
+  trace:   the value is a constant (cost 0.0): differs on a sample
+  trace:   a ?: that always takes its first arm (cost 0.0): differs on a sample
+  trace:   the value is c (cost 0.2): differs on a sample
+  trace:   popcount(c) (cost 1.2): differs on a sample
+  trace:   clz(c) (cost 1.2): differs on a sample
+  trace:   ctz(c) (cost 1.2): differs on a sample
+  trace:   c != 0 (cost 1.2): differs on a sample
+  trace:   bit length of c (width - clz) (cost 2.2): differs on a sample
+  trace:   floor(log2(c)) (width - 1 - clz) (cost 2.2): differs on a sample
+  trace:   parity of c (cost 2.2): differs on a sample
+  trace:   c & -c (lowest set bit) (cost 2.2): differs on a sample
+  trace:   c & (c - 1) (clear the lowest set bit) (cost 2.2): differs on a sample
+  trace:   popcount(c), 8 at 0 (cost 3.8): differs on a sample
+  trace:   clz(c), 8 at 0 (cost 3.8): differs on a sample
+  trace:   ctz(c), 8 at 0 (cost 3.8): differs on a sample
+  trace: kind_of round 1: 1 candidates, cost 4.2
+  trace:   find: 1 forms
+  trace: is_operator round 0: 34 candidates, cost 14.8
+  trace:   the value is a constant (cost 0.0): differs on a sample
+  trace:   the value is k (cost 0.2): differs on a sample
+  trace:   popcount(k) (cost 1.2): differs on a sample
+  trace:   clz(k) (cost 1.2): differs on a sample
+  trace:   ctz(k) (cost 1.2): differs on a sample
+  trace:   k != 0 (cost 1.2): differs on a sample
+  trace:   bit length of k (width - clz) (cost 2.2): differs on a sample
+  trace:   floor(log2(k)) (width - 1 - clz) (cost 2.2): differs on a sample
+  trace:   parity of k (cost 2.2): differs on a sample
+  trace:   k & -k (lowest set bit) (cost 2.2): differs on a sample
+  trace:   k & (k - 1) (clear the lowest set bit) (cost 2.2): differs on a sample
+  trace: is_operator round 1: 2 candidates, cost 2.5
+  trace:   a ?: that always takes its first arm (cost 0.0): differs on a sample
+  trace:   a ?: that always takes its second arm (cost 0.0): differs on a sample
+c optimize: 3 functions, 2 rewrites proved (1 exhaustive, 1 by SAT) for x86-64-v3
+  estimated cost of the rewritten values on x86-64-v3: 77.5 -> 6.8 cycles
+  kind_of (line 5): a table of 256 values indexed by c
+    proof: exhaustive (exhaustive: 256 inputs); cost 62.8 -> 4.2
+  is_operator (line 26): switch on k: a range check and 0*(x - 0) + 1
+    proof: sat (proved by SAT: 221 AIG nodes, 8 conflicts); cost 14.8 -> 2.5
+  name_of (line 35): not lowered: line 35: the function does not return an integer or a float
+trace: architecture rewrites of kind_of: 26.4 -> 7.7 cycles per run, c optimize alone 7.4: not shown
+trace: macro rewrite of kind_of: 26.4 -> 7.7 cycles per run, c optimize alone 7.4: not shown
+optimised C:
+  /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
+  #include <stdint.h>
+  /* a library: a lexer's classifier and a consumer, no main, no contract */
+  enum kind { K_PLUS, K_MINUS, K_STAR, K_SLASH, K_LPAR, K_RPAR, K_DIGIT,
+      K_SPACE, K_OTHER };
+  
+  #if defined(__POPCNT__) || defined(__LZCNT__) || defined(__BMI__)
+  #include <immintrin.h>
+  #endif
+  static const uint32_t cf_tab0[256] = {
+  	8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 7u, 8u, 8u, 
+  	8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 
+  	8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 7u, 8u, 8u, 8u, 
+  	8u, 8u, 8u, 8u, 4u, 5u, 2u, 0u, 8u, 1u, 8u, 3u, 
+  	6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 6u, 8u, 8u, 
+  	8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 
+  	8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 
+  	8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 
+  	8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 
+  	8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 
+  	8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 
+  	8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 
+  	8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 
+  	8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 
+  	8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 
+  	8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 
+  	8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 
+  	8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 
+  	8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 
+  	8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 
+  	8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 8u, 
+  	8u, 8u, 8u, 8u, 
+  };
+  enum kind kind_of(unsigned char c)
+  {
+  	return (enum kind)cf_tab0[((int64_t)((c)))];
+  }
+  
+  int is_operator(enum kind k)
+  {
+  	return (int)((((uint32_t)((k)) <= (uint32_t)(((uint32_t)3u)))) ? (int32_t)(((int32_t)1)) : (int32_t)(((int32_t)0)));
+  }
+  
+  /* a table indexed by the kind: laid out anew with it */
+  static const char *const kind_name[] = { "plus", "minus", "times", "over",
+      "open", "close", "digit", "space", "other" };
+  
+  const char *name_of(enum kind k)
+  {
+  	return kind_name[k];
+  }

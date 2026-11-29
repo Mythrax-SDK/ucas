@@ -681,6 +681,9 @@ struct cf_arch {
 	double cost0, cost1;	/* mean cycles per run: the original, out */
 	double costn;		/* c optimize's own output (cf_macro_baseline) */
 	long points;
+	int library;		/* a function of a file with no main: priced
+				 * over its parameters' types; proved for
+				 * every input */
 };
 int cf_arch(const char *src, const char *path, const struct cf_opts *o,
     struct cf_arch *r, int max);

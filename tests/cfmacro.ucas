@@ -26,3 +26,9 @@ c optimize cfront/macro6.c nofile contract cfront/macro6c.ucm macro
 c optimize cfront/macro6.c nofile contract cfront/macro6b.ucm macro
 c optimize cfront/macro1.c nofile contract cfront/macro6c.ucm macro
 c optimize cfront/macro6.c nofile contract cfront/macro6d.ucm macro
+#
+# a library (no main, no contract): the functions of small parameter
+# types are their own domain; the enum, whose uses are all nominal, is
+# re-encoded for its classifier and the table indexed by it laid out
+# anew (proved for every input), priced over the classifier's 256 inputs
+c optimize cfront/macro7.c nofile trace

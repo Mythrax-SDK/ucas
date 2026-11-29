@@ -81,7 +81,7 @@
 
 #define MC_MAXIN 16
 #define MC_MAXFN 64
-#define MC_MAXENT 8
+#define MC_MAXENT 32
 #define MC_POINTS 65536L
 #define MC_STEPS 2000000L
 #define MC_MAXEV 64		/* events per trace */
@@ -3320,6 +3320,7 @@ prepare(struct cf_unit *u, const struct mc_contract *c, char *err,
 }
 
 static void static_region(void);
+static int type_box(uint32_t t, int64_t *lo, int64_t *hi);
 
 /* ---- the domain ---- */
 
@@ -5498,9 +5499,14 @@ load_unit(struct cf_unit *u, const char *src, const char *path,
 {
 	int ok;
 
+	const struct cf_target *plain = cf_target_find("x86-64");
+
 	memset(u, 0, sizeof *u);
 	cf_pp_tail = tail;
-	ok = cf_preprocess(u, path, src, o->t) && cf_parse(u);
+	/* preprocessed for plain x86-64: intrinsics stay behind their
+	 * feature macros and the portable fallbacks are what runs (the
+	 * meter prices with o->t's numbers all the same) */
+	ok = cf_preprocess(u, path, src, plain ? plain : o->t) && cf_parse(u);
 	cf_pp_tail = NULL;
 	if (!ok)
 		snprintf(why, wn, "%s", u->err.p ? u->err.p : "a syntax error");
@@ -5864,21 +5870,35 @@ cf_macro(const char *src, const char *path, const struct cf_opts *o,
 		}
 		if (entry_sym(&u, "main") != NOTOK)
 			snprintf(ents[ne++], sizeof ents[0], "main");
-		else if (c.nin > 0)
+		else
+			/* each function whose inputs are all bounded: by the
+			 * contract, or by their types (the whitelist: an input
+			 * with no bound is any value of its type, and a char or
+			 * a short has few) */
 			for (k = 0; k < u.nfn && ne < MC_MAXENT; k++) {
 				uint32_t fn = u.fns[k], s = (uint32_t)u.A.iv[fn], j;
-				int all = u.A.d[fn] > 0;
+				int all = 1, typed = 0;
+				uint64_t tot = 1;
 				if (u.tk.file[u.A.t0[fn]] != 0)
 					continue;
 				for (j = 0; j < u.A.d[fn] && all; j++) {
-					const char *pn = sym_str(u.S.name[u.A.lst[u.A.c[fn] +
-					    j]]);
+					uint32_t ps = u.A.lst[u.A.c[fn] + j];
+					const char *pn = sym_str(u.S.name[ps]);
+					int64_t lo, hi;
 					int q;
 					for (q = 0; q < c.nin && strcmp(c.in[q].name, pn); q++)
 						;
-					all = q < c.nin;
+					if (q < c.nin)
+						continue;
+					if (!type_box(u.S.ty[ps], &lo, &hi)) {
+						all = 0;
+						break;
+					}
+					typed = 1;
+					tot *= (uint64_t)(hi - lo) + 1;
 				}
-				if (all)
+				if (all && tot <= (uint64_t)c.points &&
+				    (typed || u.A.d[fn] == 0 || c.nin > 0))
 					snprintf(ents[ne++], sizeof ents[0], "%s",
 					    sym_str(u.S.name[s]));
 			}
@@ -5921,6 +5941,31 @@ cf_macro(const char *src, const char *path, const struct cf_opts *o,
 							keep = 1;
 					if (keep)
 						ce.in[ce.nin++] = c.in[j];
+				}
+				/* the parameters the contract does not bound: their
+				 * types do */
+				if (s != NOTOK) {
+					uint32_t fn = uu.S.decl[s];
+					for (j = 0; j < (int)uu.A.d[fn] && ce.nin < MC_MAXIN; j++) {
+						uint32_t ps = uu.A.lst[uu.A.c[fn] + j];
+						const char *pn = sym_str(uu.S.name[ps]);
+						int q;
+						int64_t lo, hi;
+						for (q = 0; q < ce.nin && strcmp(ce.in[q].name, pn);
+						    q++)
+							;
+						if (q < ce.nin || (strcmp(ents[k], "main") == 0) ||
+						    !type_box(uu.S.ty[ps], &lo, &hi))
+							continue;
+						memset(&ce.in[ce.nin], 0, sizeof ce.in[0]);
+						snprintf(ce.in[ce.nin].name, sizeof ce.in[0].name,
+						    "%s", pn);
+						ce.in[ce.nin].kind = MI_INT;
+						ce.in[ce.nin].lo = lo;
+						ce.in[ce.nin].hi = hi;
+						ce.in[ce.nin].argv = -1;
+						ce.nin++;
+					}
 				}
 			}
 			cf_unit_free(&uu);

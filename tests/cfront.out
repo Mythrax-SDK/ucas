@@ -3214,6 +3214,7 @@ c optimize: 1 function, 1 rewrite proved (1 exhaustive, 0 by SAT) for x86-64-v3
   sat (line 1): a polynomial of degree 1 in a (capped: constant from there on)
     proof: exhaustive (exhaustive: 256 inputs); cost 5.2 -> 3.5
     before: { unsigned s = a + 200u; return s > 255 ? 255 : s; }
+trace: macro rewrite of sat: 7.9 -> 9.2 cycles per run, c optimize alone 8.5: not shown
 optimised C:
   /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
   #include <stdint.h>

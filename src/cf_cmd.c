@@ -249,9 +249,14 @@ arch_report(const char *src, const struct cf_arch *a, int apply,
 	printf("  %s: architecture rewrite%s: %s\n", a->entry, apply ? "" :
 	    o->macro ? " (not applied: the macro rewrite is cheaper)" :
 	    " (a hint: not applied, the option macro applies it)", a->steps);
-	printf("    proof: each rewrite as stated, the whole program validated on "
-	    "all %ld inputs of the contract; cost %.1f -> %.1f cycles per run",
-	    a->points, a->cost0, a->cost1);
+	if (a->library)
+		printf("    proof: as stated; priced over all %ld values of its "
+		    "parameter; cost %.1f -> %.1f cycles per call", a->points,
+		    a->cost0, a->cost1);
+	else
+		printf("    proof: each rewrite as stated, the whole program validated "
+		    "on all %ld inputs of the contract; cost %.1f -> %.1f cycles per "
+		    "run", a->points, a->cost0, a->cost1);
 	if (a->costn != a->cost0)
 		printf(" (c optimize alone: %.1f)", a->costn);
 	printf("\n");
@@ -281,34 +286,41 @@ static void
 macro_section(const char *src, const char *path, const struct cf_opts *o,
     struct cf_result *r)
 {
-	struct cf_macro m[8];
-	struct cf_arch ar;
-	int n, k, asked = o->macro || o->contract, na, arch_apply = 0;
+	struct cf_macro m[32];
+	struct cf_arch ars[16], ar;
+	int n, k, asked = o->macro || o->contract, na, arch_apply = 0, ka;
 
 	if (o->nomacro)
 		return;
 	cf_macro_baseline = r->out.p;
-	n = cf_macro(src, path, o, m, 8);
-	na = cf_arch(src, path, o, &ar, 1);
+	n = cf_macro(src, path, o, m, 32);
+	na = cf_arch(src, path, o, ars, 16);
 	cf_macro_baseline = NULL;
-	if (na && ar.ok && (o->macro ? ar.cost1 < ar.cost0 :
-	    ar.cost1 < 0.95 * (ar.costn < ar.cost0 ? ar.costn : ar.cost0))) {
-		arch_apply = o->macro;
-		for (k = 0; k < n; k++)
-			if (m[k].ok && !strcmp(m[k].entry, ar.entry) &&
-			    m[k].cost1 < ar.cost1)
-				arch_apply = 0;
-		arch_report(src, &ar, arch_apply, o);
-		if (arch_apply) {
-			sb_clear(&r->out);
-			sb_puts(&r->out, ar.out);
-		}
-	} else if (na && !ar.ok && asked && o->trace)
-		printf("trace: architecture rewrites of %s: %s\n", ar.entry, ar.why);
-	else if (na && ar.ok && o->trace)
-		printf("trace: architecture rewrites of %s: %.1f -> %.1f cycles per "
-		    "run, c optimize alone %.1f: not shown\n", ar.entry, ar.cost0,
-		    ar.cost1, ar.costn);
+	memset(&ar, 0, sizeof ar);
+	for (ka = 0; ka < na; ka++) {
+		struct cf_arch *a = &ars[ka];
+		if (a->ok && (o->macro ? a->cost1 < a->cost0 :
+		    a->cost1 < 0.95 * (a->costn < a->cost0 ? a->costn : a->cost0))) {
+			int ap = o->macro && !arch_apply;
+			for (k = 0; k < n; k++)
+				if (m[k].ok && !strcmp(m[k].entry, a->entry) &&
+				    m[k].cost1 < a->cost1)
+					ap = 0;
+			arch_report(src, a, ap, o);
+			if (ap) {
+				arch_apply = 1;
+				ar = *a;
+				sb_clear(&r->out);
+				sb_puts(&r->out, a->out);
+			}
+		} else if (!a->ok && asked && o->trace)
+			printf("trace: architecture rewrites of %s: %s\n", a->entry,
+			    a->why);
+		else if (a->ok && o->trace)
+			printf("trace: architecture rewrites of %s: %.1f -> %.1f cycles "
+			    "per run, c optimize alone %.1f: not shown\n", a->entry,
+			    a->cost0, a->cost1, a->costn);
+	}
 	for (k = 0; k < n; k++) {
 		struct cf_macro *x = &m[k];
 		/* the hint must beat the better of the original and what c
@@ -406,7 +418,7 @@ macro_section(const char *src, const char *path, const struct cf_opts *o,
 	}
 	cf_macro_free(m, n);
 	if (na)
-		cf_arch_free(&ar, 1);
+		cf_arch_free(ars, na);
 }
 
 void
