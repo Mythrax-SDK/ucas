@@ -281,6 +281,34 @@ c optimize: 19 functions, 15 rewrites proved (3 exhaustive, 11 by SAT, 1 structu
       		dst[i] = (unsigned char)cf_tab2[((int64_t)((src[i])))];
       	}
   my_strlen (line 164): not lowered: line 164: a parameter that is not an integer or a float (s)
+  tri (line 148): macro rewrite (a hint: not applied, the option macro applies it): 1 behaviour over 256 inputs, 1 table
+    proof: exhaustive over the contract (all 256 inputs run through both programs: translation validation); cost 162.0 -> 9.0 cycles per run (c optimize alone: 11.5)
+    e.g. n = 0: return 0
+    code (not applied):
+      static const unsigned short ucas1_t0[256] = {
+      	0, 0, 1, 3, 6, 10, 15, 21, 28, 36, 45, 55, 66, 78, 91, 105,
+      	120, 136, 153, 171, 190, 210, 231, 253, 276, 300, 325, 351, 378, 406, 435, 465,
+      	496, 528, 561, 595, 630, 666, 703, 741, 780, 820, 861, 903, 946, 990, 1035, 1081,
+      	1128, 1176, 1225, 1275, 1326, 1378, 1431, 1485, 1540, 1596, 1653, 1711, 1770, 1830, 1891, 1953,
+      	2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016,
+      	2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016,
+      	2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016,
+      	2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016,
+      	2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016,
+      	2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016,
+      	2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016,
+      	2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016,
+      	2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016,
+      	2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016,
+      	2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016,
+      	2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016, 2016
+      };
+      uint32_t tri(uint8_t n)
+      {
+      	/* ucas macro rewrite: 256 inputs, 1 behaviour; see the report */
+      	long ucas_f0 = (long)n;
+      	return (unsigned int)(long)ucas1_t0[ucas_f0 - 0L];
+      }
 optimised C:
   /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
   #include <string.h>
@@ -3214,7 +3242,7 @@ c optimize: 1 function, 1 rewrite proved (1 exhaustive, 0 by SAT) for x86-64-v3
   sat (line 1): a polynomial of degree 1 in a (capped: constant from there on)
     proof: exhaustive (exhaustive: 256 inputs); cost 5.2 -> 3.5
     before: { unsigned s = a + 200u; return s > 255 ? 255 : s; }
-trace: macro rewrite of sat: 7.9 -> 9.2 cycles per run, c optimize alone 8.5: not shown
+trace: macro rewrite of sat: 5.6 -> 6.0 cycles per run, c optimize alone 5.8: not shown
 optimised C:
   /* optimised by ucas cfront for x86-64-v3 (x86-64-v3); every rewrite proved, see the report */
   #include <stdint.h>

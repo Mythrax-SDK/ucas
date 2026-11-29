@@ -122,11 +122,16 @@ are off.  The result is then tested, not proved.  It is shown, but only
 6. **Price.**  The interpreter carries a cost meter built from the
    target's numbers (`cf_target`: ALU, multiply, divide, load, branch
    misses), with stdio modelled per call, per byte and per conversion.
-   Memory goes through a simulated L1 (32 KB, 8 ways) and L2 (1 MB, 16
-   ways) with 64-byte lines and LRU: an L1 hit costs the target's load,
-   an L2 hit 14 cycles, a miss 40, an L3 hit (typical figures: Drepper,
-   "What every programmer should know about memory", 2007; Hennessy and
-   Patterson, *Computer Architecture: A Quantitative Approach*, ch. 2).
+   Memory goes through a simulated L1 (32 KB, 8 ways), L2 (1 MB, 16
+   ways) and L3 (8 MB, 16 ways) with 64-byte lines and LRU, and a
+   next-line prefetcher on L2 misses (Smith, Computing Surveys 1982).
+   An L1 hit costs the target's load, an L2 hit 14 cycles, an L3 hit 40,
+   memory 200 (typical figures: Drepper, "What every programmer should
+   know about memory", 2007; Hennessy and Patterson, *Computer
+   Architecture: A Quantitative Approach*, ch. 2).  Simple ALU work
+   costs a third of the target's number (three or four issue a cycle),
+   and small static functions are inlined.  Calibrated on a sieve whose
+   flags are bytes or bits, against clang -O2 on this host (below).
    Each conditional branch has a 2-bit saturating counter (Smith, ISCA
    1981), and each switch remembers its last target; a wrong guess costs
    the target's branch miss.  The state is cold at the start of each run
@@ -169,7 +174,25 @@ question (Hawkins et al., PLDI 2011), asked here of finished C.
 | enum tables | the global arrays indexed only by an enum's values are laid out anew when it is re-encoded (`a'[new(k)] = a[old(k)]`), so an index is a nominal use too | with the re-encoding |
 | narrow | an integer array whose every use is `a[i]` gets the smallest type its values fit (the values seen stored; a const table's values in its object; statics start at zero). This is what bit-width analysis finds statically (Stephenson, Babb, Amarasinghe, PLDI 2000); here the ranges are the contract's | validated over the contract (outside it a narrowed value may wrap: the contract's semantics) |
 | soa | a global or local array of structures of scalar fields, used only as `a[i].f`, becomes one array per field (structure peeling; Radtke, Weinzierl, arXiv:2502.16517) | validated over the contract |
-| dispatch | a pure function of one string, seen called with strings of lengths LMIN..LMAX over characters CLO..CHI, becomes a dispatcher: inside that box (checked first) the function is rebuilt by the macro synthesis over every string of the box, as a decision tree over its characters and the program's literals; outside it the original runs | exhaustive over the box, the original outside: exact for every input |
+| dispatch | a pure function of one string (and up to three integers), seen called with strings of lengths LMIN..LMAX over characters CLO..CHI (and integers in the ranges seen), becomes a dispatcher: inside that box (checked first) the function is rebuilt by the macro synthesis over every input of the box, as a decision tree over the string's characters and the program's literals; outside it the original runs | exhaustive over the box, the original outside: exact for every input |
+| bits | an array whose values are only ever 0 and 1 (a `bool` or a byte used as a flag) becomes a bit array, `ucas_bget`/`ucas_bset` in place of its reads and writes | validated over the contract |
+| struct fields | the struct's body is written anew from evidence: narrowed field types (bytes); bit-fields for the fields of small ranges, next to one another; the packing order (only when it shrinks the struct); the hottest fields first; fields by affinity (two fields accessed close together on one object, counted by the runs: Chilimbi, Davidson, Larus, PLDI 1999; Hundt, Mannarswamy, Chakrabarti, CGO 2006). Positional initializers are permuted with the order, and a field whose address is taken keeps its type | validated over the contract |
+
+None of the struct layouts is applied by rule.  A language that always
+reorders (Rust's default layout packs by alignment) can split fields
+that are used together across cache lines, or pull a cold field
+between two hot ones.  Here each layout is a candidate, validated and
+priced by the cache-aware meter, and kept only where it pays.  On
+macro11 the bit-fields cost more than they save and are not taken.  On
+macro12 the hot-first order is (hot fields on one line: 22% by the
+meter, 30% measured).
+
+Bit-fields are laid out as the System V x86-64 ABI does (GCC and
+clang): a field goes in the unit of its type's alignment holding the
+current bit unless it would cross that unit's end, `:0` ends the unit,
+and named fields align the struct.  The interpreter reads and writes
+them through their unit (a plain `int` bit-field is signed), so the
+meter sees the smaller footprint and the shifts and masks it costs.
 
 In a file with no `main` (a library) only what is proved for every input
 runs: an enum whose uses are all nominal is re-encoded for each
@@ -198,6 +221,17 @@ field, in 16- and 8-bit lanes, vectorises.  (That run is outside the
 contract: `x` leaves the short's range, and the output only matched
 because `x & 255` survives the wrap.)
 
+Sieve flags, bytes against bits (clang -O2, repeated to 6×10^8
+elements): 1.17 against 1.24 s at 1.2M flags, 1.75 against 1.47 s at
+8M, 3.83 against 1.55 s at 30M.  The bit array pays from a few MB, where
+the byte array leaves the caches.  The meter declines it at 1.2 MB
+(macro14: 20% dearer by the meter, 6% measured).  macro12's reorder: 2×10^8
+steps in 0.65/0.55 s as written, 0.42/0.42 s reordered.  Every
+candidate of macro11, macro12 and macro13 (40 of them: narrowed fields,
+bit-fields, orders, bit arrays, structure of arrays with an
+initializer, the dispatcher on a string and an integer) was compiled
+with clang and run on every input of its contract: no difference.
+
 ## Not done
 
 - Struct inputs, files, pointer arguments of holes other than strings.
@@ -205,9 +239,12 @@ because `x & 255` survives the wrap.)
   whose printed floats vary falls back to its architecture rewrites.
 - The meter has no instruction cache, no prefetcher and no out-of-order
   overlap: its cycles are a sum.
-- Narrowing struct fields (only whole arrays narrow); structure of
-  arrays with an initializer; dispatch on functions of a string and
-  more arguments.
+- Bit-packing arrays of small integers other than 0/1 (two or four
+  bits per element); hot/cold splitting of a struct into two (the cold
+  fields behind a pointer); layouts of structs reached through
+  pointers to other files.
+- The meter has no vector units: clang's vectorisation of the
+  rewritten loops (macro8's 11×) is not predicted.
 
 ## References
 
@@ -269,6 +306,13 @@ because `x & 255` survives the wrap.)
 - J. L. Hennessy, D. A. Patterson, *Computer Architecture: A
   Quantitative Approach*, 6th ed., Morgan Kaufmann, 2017, ch. 2.
 - J. E. Smith, "A study of branch prediction strategies", ISCA 1981.
+- T. M. Chilimbi, B. Davidson, J. R. Larus, "Cache-conscious structure
+  definition", PLDI 1999.
+- R. Hundt, S. Mannarswamy, D. Chakrabarti, "Practical structure layout
+  optimization and advice", CGO 2006.
+- A. J. Smith, "Cache memories", ACM Computing Surveys 14(3), 1982.
+- System V Application Binary Interface, AMD64 Architecture Processor
+  Supplement, 3.1.2 (bit-fields).
 - M. Stephenson, J. Babb, S. Amarasinghe, "Bitwidth analysis with
   application to silicon compilation", PLDI 2000.
 - ISO/IEC 9899:2011, *Programming languages — C*: 3.4.3 (undefined
