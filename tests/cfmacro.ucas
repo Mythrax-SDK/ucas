@@ -55,3 +55,11 @@ c optimize cfront/macro11.c nofile contract cfront/macro11.ucm trace macro
 # a wide record whose two hot fields sit at its ends: reordered so they
 # share a line (accessed through pointers: no structure of arrays)
 c optimize cfront/macro12.c nofile contract cfront/macro12.ucm trace macro
+#
+# a sieve's byte flags as bits, an initialised array of structures as one
+# per field, a lookup of a string and a bonus rebuilt over both: each
+# proposed and validated, here not paying (the flags fit in L1)
+c optimize cfront/macro13.c nofile contract cfront/macro13.ucm trace macro
+# a sieve whose flags (1.2 MB) pass L2: the bit array still costs more at
+# this size (as measured: it pays from about 8 MB of flags)
+c optimize cfront/macro14.c nofile contract cfront/macro14.ucm trace macro

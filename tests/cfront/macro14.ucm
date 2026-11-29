@@ -1,0 +1,3 @@
+input argc 2 2
+input argv[1] str 1 1 50 51
+steps 400000000

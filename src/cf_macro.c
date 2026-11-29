@@ -432,7 +432,7 @@ static struct mc_ob {
 	uint64_t csval[256];
 	uint8_t csvaries[256], csagain[256];
 	/* functions of one string: the strings they were called with */
-	uint8_t sfn[OB_FNS];
+	uint8_t sfn[OB_FNS], spos[OB_FNS];
 	int slmin[OB_FNS], slmax[OB_FNS], scmin[OB_FNS], scmax[OB_FNS];
 	/* struct fields (by their field index): accesses, the integers
 	 * stored, and how often two fields of one object are accessed
@@ -1201,7 +1201,10 @@ var_obj(uint32_t s, uint32_t at)
 
 /* the cost meter: the target's per-operation numbers (cf_target) */
 #define COST(x) (M.nocost ? 0 : (M.cost += (x)))
-#define C_ALU (M.t->c_alu)
+/* simple ALU work at a third of the target's number: a core issues
+ * three or four of them a cycle (J. L. Hennessy, D. A. Patterson,
+ * ch. 3); memory and branch misses keep their latencies */
+#define C_ALU (M.t->c_alu / 3.0)
 /*
  * The memory side and the branches, simulated (a model, not a
  * measurement): an L1 data cache of 32 KB (8 ways) and an L2 of 1 MB
@@ -1209,7 +1212,8 @@ var_obj(uint32_t s, uint32_t at)
  * target's load, an L2 hit 14 cycles, a miss of both 40 (an L3 hit:
  * typical figures, U. Drepper, "What every programmer should know about
  * memory", 2007; J. L. Hennessy, D. A. Patterson, "Computer
- * Architecture: A Quantitative Approach", ch. 2).  Each conditional
+ * Architecture: A Quantitative Approach", ch. 2), an L3 of 8 MB at 40
+ * and memory at 200 (as the code below says).  Each conditional
  * branch has a 2-bit saturating counter (J. E. Smith, "A study of
  * branch prediction strategies", ISCA 1981), each switch the last
  * target it went to; a wrong guess costs the target's branch miss.
@@ -1221,56 +1225,95 @@ var_obj(uint32_t s, uint32_t at)
 #define MC_L1W 8
 #define MC_L2S 1024
 #define MC_L2W 16
+#define MC_L3S 8192
+#define MC_L3W 16
 #define MC_BP 4096
+/* a level: tags with the generation they were filled in (a reset is a
+ * new generation, not a memset) */
+struct mc_level {
+	uint64_t *tag;
+	uint32_t *age, *gen;
+	uint32_t sets, ways;
+};
 static struct {
-	uint64_t l1[MC_L1S][MC_L1W], l2[MC_L2S][MC_L2W];
-	uint32_t a1[MC_L1S][MC_L1W], a2[MC_L2S][MC_L2W], tick;
+	struct mc_level l[3];
+	uint32_t tick, g;
 	uint8_t bp[MC_BP];
-	uint32_t bt[MC_BP];
-	long hits1, hits2, misses, bmiss;
+	uint32_t bt[MC_BP], bpg[MC_BP];
+	long hits[4];
+	long bmiss;
+	int init;
 } UA;
 
 static void
 uarch_reset(void)
 {
-	memset(&UA, 0, sizeof UA);
-	memset(UA.l1, 0xff, sizeof UA.l1);
-	memset(UA.l2, 0xff, sizeof UA.l2);
-	memset(UA.bp, 1, sizeof UA.bp);	/* weakly not taken */
+	static const uint32_t sets[3] = {MC_L1S, MC_L2S, MC_L3S},
+	    ways[3] = {MC_L1W, MC_L2W, MC_L3W};
+	int k;
+
+	if (!UA.init) {
+		for (k = 0; k < 3; k++) {
+			size_t n = (size_t)sets[k] * ways[k];
+			UA.l[k].tag = xcalloc(n, sizeof *UA.l[k].tag);
+			UA.l[k].age = xcalloc(n, sizeof *UA.l[k].age);
+			UA.l[k].gen = xcalloc(n, sizeof *UA.l[k].gen);
+			UA.l[k].sets = sets[k];
+			UA.l[k].ways = ways[k];
+		}
+		UA.init = 1;
+	}
+	UA.g++;			/* every line and counter invalid */
+	UA.tick = 0;
+	memset(UA.hits, 0, sizeof UA.hits);
+	UA.bmiss = 0;
 }
 
-/* one line: 0 L1 hit, 1 L2 hit, 2 miss; filled in both */
+/* line in level k: 1 a hit; else filled (LRU) and 0 */
+static int
+level_access(int k, uint64_t line, int fill)
+{
+	struct mc_level *L = &UA.l[k];
+	uint32_t set = (uint32_t)(line % L->sets), w, v = 0;
+	size_t b = (size_t)set * L->ways;
+
+	for (w = 0; w < L->ways; w++)
+		if (L->gen[b + w] == UA.g && L->tag[b + w] == line) {
+			L->age[b + w] = UA.tick;
+			return 1;
+		}
+	if (!fill)
+		return 0;
+	for (w = 0; w < L->ways; w++) {
+		if (L->gen[b + w] != UA.g) {
+			v = w;
+			break;
+		}
+		if (L->age[b + w] < L->age[b + v])
+			v = w;
+	}
+	L->tag[b + v] = line;
+	L->gen[b + v] = UA.g;
+	L->age[b + v] = UA.tick;
+	return 0;
+}
+
+/* one line: 0 L1, 1 L2, 2 L3, 3 memory; filled on the way, the next
+ * line prefetched into L2 on an L2 miss (a next-line prefetcher: A. J.
+ * Smith, "Cache memories", ACM Computing Surveys 14(3), 1982) */
 static int
 cache_line(uint64_t line)
 {
-	uint32_t s1 = (uint32_t)(line % MC_L1S), s2 = (uint32_t)(line % MC_L2S),
-	    w, v1 = 0, v2 = 0;
-	int r = 2;
+	int r;
 
 	UA.tick++;
-	for (w = 0; w < MC_L1W; w++)
-		if (UA.l1[s1][w] == line) {
-			UA.a1[s1][w] = UA.tick;
-			return 0;
-		}
-	for (w = 0; w < MC_L2W; w++)
-		if (UA.l2[s2][w] == line) {
-			UA.a2[s2][w] = UA.tick;
-			r = 1;
-			break;
-		}
-	if (r == 2) {
-		for (w = 1; w < MC_L2W; w++)
-			if (UA.a2[s2][w] < UA.a2[s2][v2])
-				v2 = w;
-		UA.l2[s2][v2] = line;
-		UA.a2[s2][v2] = UA.tick;
-	}
-	for (w = 1; w < MC_L1W; w++)
-		if (UA.a1[s1][w] < UA.a1[s1][v1])
-			v1 = w;
-	UA.l1[s1][v1] = line;
-	UA.a1[s1][v1] = UA.tick;
+	if (level_access(0, line, 1))
+		return 0;
+	if (level_access(1, line, 1))
+		return 1;
+	r = level_access(2, line, 1) ? 2 : 3;
+	(void)level_access(1, line + 1, 1);
+	(void)level_access(2, line + 1, 1);
 	return r;
 }
 
@@ -1286,12 +1329,11 @@ mem_cost(uint64_t a, uint32_t n)
 	lin = (uint64_t)M.o[ob].off + AOFF(a);
 	l0 = lin / 64;
 	l1 = (lin + (n ? n : 1) - 1) / 64;
-	for (; l0 <= l1; l0++)
-		switch (cache_line(l0)) {
-		case 0: c += M.t->c_load; UA.hits1++; break;
-		case 1: c += 14; UA.hits2++; break;
-		default: c += 40; UA.misses++; break;
-		}
+	for (; l0 <= l1; l0++) {
+		int r = cache_line(l0);
+		UA.hits[r]++;
+		c += r == 0 ? M.t->c_load : r == 1 ? 14 : r == 2 ? 40 : 200;
+	}
 	return c;
 }
 
@@ -1299,31 +1341,41 @@ mem_cost(uint64_t a, uint32_t n)
 static double
 branch_cost(uint32_t n, int taken)
 {
-	uint8_t *c = &UA.bp[n % MC_BP];
-	int guess = *c >= 2;
+	uint32_t i = n % MC_BP;
+	int guess;
 
-	if (taken && *c < 3)
-		(*c)++;
-	else if (!taken && *c > 0)
-		(*c)--;
+	if (UA.bpg[i] != UA.g) {
+		UA.bpg[i] = UA.g;
+		UA.bp[i] = 1;	/* weakly not taken */
+		UA.bt[i] = 0;
+	}
+	guess = UA.bp[i] >= 2;
+	if (taken && UA.bp[i] < 3)
+		UA.bp[i]++;
+	else if (!taken && UA.bp[i] > 0)
+		UA.bp[i]--;
 	if (guess != taken) {
 		UA.bmiss++;
-		return M.t->c_alu + M.t->c_branch_miss;
+		return C_ALU + M.t->c_branch_miss;
 	}
-	return M.t->c_alu;
+	return C_ALU;
 }
 
 static double
 switch_cost(uint32_t n, uint32_t target)
 {
-	uint32_t *b = &UA.bt[n % MC_BP];
-	double c = 2 * M.t->c_alu;
+	uint32_t i = n % MC_BP;
+	double c = 2 * C_ALU;
 
-	if (*b != target) {
+	if (UA.bpg[i] != UA.g) {
+		UA.bpg[i] = UA.g;
+		UA.bt[i] = 0;
+	}
+	if (UA.bt[i] != target) {
 		UA.bmiss++;
 		c += M.t->c_branch_miss;
 	}
-	*b = target;
+	UA.bt[i] = target;
 	return c;
 }
 
@@ -3206,10 +3258,19 @@ call_defined(uint32_t s, uint32_t fn, struct mv *av, uint32_t *at_, int na,
 			OB.calls[fi]++;
 			if (np > 4 || tcls(rt) != TC_INT)
 				OB.nonint[fi] = 1;
-			if (np == 1 && is_charptr(SM.ty[AM.lst[AM.c[fn]]]) &&
+			int sp = -1, nsp = 0, others = 1;
+			for (k = 0; k < np && np <= 4; k++) {
+				uint32_t pt = SM.ty[AM.lst[AM.c[fn] + k]];
+				if (is_charptr(pt))
+					sp = (int)k, nsp++;
+				else if (tcls(pt) != TC_INT)
+					others = 0;
+			}
+			if (np >= 1 && np <= 4 && nsp == 1 && others &&
 			    tcls(rt) == TC_INT) {
 				/* its string, read without stopping the run */
-				uint64_t a = av[0].u;
+				uint64_t a = av[sp].u;
+				OB.spos[fi] = (uint8_t)sp;
 				uint32_t ob = AOBJ(a), off = AOFF(a), q;
 				int ok = a && ob < M.no && M.o[ob].kind != MO_DEAD &&
 				    M.o[ob].kind != MO_FUNC && !M.o[ob].opaque, cmin = 256,
@@ -3279,7 +3340,10 @@ call_defined(uint32_t s, uint32_t fn, struct mv *av, uint32_t *at_, int na,
 	M.seek = 0;
 	M.ret = mvi(0);
 	M.depth++;
-	COST(2 * C_ALU);
+	/* a call; a small static function (up to 4 statements) is inlined */
+	if (!(SM.stclass[s] == 's' && AM.kind[AM.a[fn]] == CA_BLOCK &&
+	    AM.b[AM.a[fn]] <= 4))
+		COST(2 * C_ALU + 2);
 	r = exec(AM.a[fn]);
 	while (r == S_GOTO) {
 		uint32_t lab = find_label(AM.a[fn], M.gotolab);

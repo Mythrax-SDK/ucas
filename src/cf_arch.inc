@@ -1338,6 +1338,159 @@ prop_narrow(const char *src, int k, struct arch_cand *cd)
 	return 1;
 }
 
+/* ---- bits: an array of 0s and 1s as a bit array ---- */
+
+static const char mc_bits[] =
+    "#ifndef UCAS_MACRO_BITS\n#define UCAS_MACRO_BITS\n"
+    "static int ucas_bget(const unsigned char *b, long i)\n"
+    "{\n\treturn (b[i >> 3] >> (i & 7)) & 1;\n}\n"
+    "static int ucas_bset(unsigned char *b, long i, long v)\n{\n"
+    "\tif (v)\n\t\tb[i >> 3] |= (unsigned char)(1u << (i & 7));\n"
+    "\telse\n\t\tb[i >> 3] &= (unsigned char)~(1u << (i & 7));\n"
+    "\treturn v != 0;\n}\n#endif\n";
+
+/* the reads and writes of the array: nested ones rewritten inside */
+struct bedit {
+	uint32_t from, to, i0, i1, r0, r1;	/* the access, its index, rhs */
+	int write;
+};
+static struct bedit BE[512];
+static int nbe;
+static const char *be_name, *be_src;
+
+static void be_text(struct sbuf *o, uint32_t from, uint32_t to, int skip);
+
+static void
+be_render(struct sbuf *o, int k)
+{
+	if (BE[k].write) {
+		sb_printf(o, "ucas_bset(%s, (long)(", be_name);
+		be_text(o, BE[k].i0, BE[k].i1, k);
+		sb_puts(o, "), (long)(");
+		be_text(o, BE[k].r0, BE[k].r1, k);
+		sb_puts(o, "))");
+	} else {
+		sb_printf(o, "ucas_bget(%s, (long)(", be_name);
+		be_text(o, BE[k].i0, BE[k].i1, k);
+		sb_puts(o, "))");
+	}
+}
+
+/* [from, to) of the source, the outermost accesses inside rewritten */
+static void
+be_text(struct sbuf *o, uint32_t from, uint32_t to, int skip)
+{
+	uint32_t pos = from;
+
+	while (pos < to) {
+		int k, best = -1;
+		for (k = 0; k < nbe; k++)
+			if (k != skip && BE[k].from >= pos && BE[k].to <= to &&
+			    (best < 0 || BE[k].from < BE[best].from ||
+			    (BE[k].from == BE[best].from && BE[k].to > BE[best].to)))
+				best = k;
+		if (best < 0) {
+			sb_printf(o, "%.*s", (int)(to - pos), be_src + pos);
+			return;
+		}
+		sb_printf(o, "%.*s", (int)(BE[best].from - pos), be_src + pos);
+		be_render(o, best);
+		pos = BE[best].to;
+	}
+}
+
+static int
+prop_bits(const char *src, int k, struct arch_cand *cd)
+{
+	uint32_t s = OB.asym[k], ty = SM.ty[s], et, n, d = SM.decl[s], at, a0,
+	    dummy, nt, f0, f1;
+	struct sbuf o = {0}, w = {0};
+	int64_t cnt;
+	int q;
+
+	if (CT.kind[ty] != CT_ARRAY || (cnt = CT.count[ty]) < 64 ||
+	    OB.amin[k] < 0 || OB.amax[k] > 1 || is_const_ty(ty))
+		return 0;
+	et = CT.base[ty];
+	if (tcls(et) != TC_INT || CT.kind[et] == CT_ENUM || !indexed_only(s) ||
+	    AM.a[d])
+		return 0;
+	nbe = 0;
+	for (n = 1; n < AM.n; n++) {
+		uint32_t p, g, i0, i1, x0, x1;
+		if (AM.kind[n] != CA_ID || (uint32_t)AM.iv[n] != s)
+			continue;
+		p = M.par[n];		/* the CA_INDEX */
+		g = M.par[p];
+		if (nbe == 512 || !cf_span(M.u, AM.b[p], &i0, &i1))
+			return 0;
+		if (AM.kind[g] == CA_ASSIGN && AM.a[g] == p) {
+			if (AM.iv[g] != '=' || !cf_span(M.u, g, &x0, &x1) ||
+			    !cf_span(M.u, AM.b[g], &BE[nbe].r0, &BE[nbe].r1))
+				return 0;
+			BE[nbe].write = 1;
+		} else if (AM.kind[g] == CA_POSTINC || AM.kind[g] == CA_POSTDEC ||
+		    AM.kind[g] == CA_PREINC || AM.kind[g] == CA_PREDEC ||
+		    AM.kind[g] == CA_ADDR) {
+			return 0;
+		} else {
+			if (!cf_span(M.u, p, &x0, &x1))
+				return 0;
+			BE[nbe].write = 0;
+		}
+		BE[nbe].from = x0;
+		BE[nbe].to = x1;
+		BE[nbe].i0 = i0;
+		BE[nbe].i1 = i1;
+		nbe++;
+	}
+	/* the declaration: unsigned char NAME[(N + 7) / 8], storage kept */
+	for (nt = AM.t0[d]; nt <= AM.t1[d]; nt++)
+		if (M.u->tk.kind[nt] == CK_ID && M.u->tk.sym[nt] == SM.name[s])
+			break;
+	if (nt > AM.t1[d] || !cf_span(M.u, d, &f0, &f1) ||
+	    !tok_span(AM.t0[d], &a0, &dummy))
+		return 0;
+	for (at = AM.t0[d]; at < nt; at++) {
+		size_t l;
+		const char *x = cf_tok_text(M.u, at, &l);
+		if ((l == 6 && !memcmp(x, "static", 6)) || (l == 8 &&
+		    !memcmp(x, "volatile", 8)))
+			sb_printf(&w, "%.*s ", (int)l, x);
+	}
+	/* the helpers at file scope: before the declaration, or before
+	 * the function it is in */
+	{
+		uint32_t fn = enclosing_fn(d), h0 = f0, dm;
+		if (fn && !cf_span(M.u, fn, &h0, &dm))
+			return 0;
+		be_src = src;
+		be_name = sym_str(SM.name[s]);
+		sb_puts(&o, "");
+		sb_printf(&o, "%.*s", (int)h0, src);
+		sb_puts(&o, mc_bits);
+		if (fn) {
+			be_text(&o, h0, f0, -1);
+			sb_printf(&o, "%sunsigned char %s[%lld];", w.p ? w.p : "", be_name,
+			    (long long)((cnt + 7) / 8));
+			be_text(&o, f1, (uint32_t)strlen(src), -1);
+		} else {
+			sb_printf(&o, "%sunsigned char %s[%lld];", w.p ? w.p : "", be_name,
+			    (long long)((cnt + 7) / 8));
+			be_text(&o, f1, (uint32_t)strlen(src), -1);
+		}
+	}
+	(void)q;
+	free(w.p);
+	cd->src = o.p;
+	cd->kind = 13;
+	cd->proved_all = 0;
+	snprintf(cd->what, sizeof cd->what, "bits: %s (%lld elements of %u "
+	    "bytes, only 0 and 1 stored) as a bit array of %lld bytes",
+	    be_name, (long long)cnt, CT.size[et], (long long)((cnt + 7) / 8));
+	return 1;
+}
+
 /* ---- soa: an array of structures as a structure of arrays ---- */
 
 static int
@@ -1353,10 +1506,25 @@ prop_soa(const char *src, uint32_t s, struct arch_cand *cd)
 		return 0;
 	st = ct_unqual(CT.base[ty]);
 	if (CT.kind[st] != CT_STRUCT || CT.nf[st] < 2 || !d ||
-	    AM.kind[d] != CA_DECL || AM.a[d] || (AM.kind[M.par[d]] == CA_BLOCK &&
+	    AM.kind[d] != CA_DECL || (AM.kind[M.par[d]] == CA_BLOCK &&
 	    AM.iv[M.par[d]] == 1) || M.u->tk.file[AM.t0[d]] != 0 ||
 	    !cf_span(M.u, d, &from, &to))
 		return 0;
+	/* an initializer: an element per struct, each in its own braces */
+	if (AM.a[d]) {
+		uint32_t in = AM.a[d], k2;
+		if (AM.kind[in] != CA_INIT)
+			return 0;
+		for (k2 = 0; k2 < AM.b[in]; k2++) {
+			uint32_t el = AM.lst[AM.a[in] + k2], q2;
+			if (AM.kind[el] != CA_INIT || AM.d[el])
+				return 0;
+			for (q2 = 0; q2 < AM.b[el]; q2++)
+				if (AM.d[AM.lst[AM.a[el] + q2]] ||
+				    AM.kind[AM.lst[AM.a[el] + q2]] == CA_INIT)
+					return 0;
+		}
+	}
 	for (f = 0; f < CT.nf[st]; f++) {
 		int c = tcls(CT.fty[CT.fst[st] + f]);
 		if (c != TC_INT && c != TC_FLT && c != TC_DBL && c != TC_PTR)
@@ -1396,6 +1564,22 @@ prop_soa(const char *src, uint32_t s, struct arch_cand *cd)
 		else
 			sb_puts(&decl, "static ");
 		ct_str(&decl, ct_array(CT.fty[CT.fst[st] + f], CT.count[ty]), nm);
+		if (AM.a[d]) {
+			/* this field of each element (0 where it has none) */
+			uint32_t in = AM.a[d], k2;
+			sb_puts(&decl, " = {");
+			for (k2 = 0; k2 < AM.b[in]; k2++) {
+				uint32_t el = AM.lst[AM.a[in] + k2], e0, e1;
+				sb_puts(&decl, k2 ? ", " : " ");
+				if (f < AM.b[el] && cf_span(M.u, AM.lst[AM.a[el] + f], &e0,
+				    &e1))
+					sb_printf(&decl, "%.*s", (int)(e1 - e0),
+					    M.u->ftext[0] + e0);
+				else
+					sb_puts(&decl, "0");
+			}
+			sb_puts(&decl, " }");
+		}
 		sb_puts(&decl, f + 1 < CT.nf[st] ? ";\n" : ";");
 	}
 	ed[ne].from = from;
@@ -1430,17 +1614,19 @@ prop_dispatch(const char *src, const char *path, const struct cf_opts *o,
     const struct mc_contract *c, int fi, struct arch_cand *cd)
 {
 	uint32_t s = OB.fsym[fi], fn = SM.decl[s], from, to, bf, bt, nt, i0, i1,
-	    ps;
+	    ps, np = AM.d[fn], k;
 	const char *name = sym_str(SM.name[s]);
-	struct sbuf t1 = {0}, hdr = {0};
-	struct mc_input in;
+	struct sbuf t1 = {0}, hdr = {0}, guard = {0}, args = {0};
+	struct mc_input in, ins[4];
 	char syn[96], orig[96], pn[64];
+	int sp = OB.spos[fi];
+	uint64_t total;
 	double cst;
 	char *res;
 	int lmin = OB.slmin[fi], lmax = OB.slmax[fi], clo = OB.scmin[fi],
 	    chi = OB.scmax[fi];
 
-	if (OB.sfn[fi] != 1 || OB.impure[fi] || AM.d[fn] != 1 ||
+	if (OB.sfn[fi] != 1 || OB.impure[fi] || np < 1 || np > 4 ||
 	    !cf_span(M.u, fn, &from, &to) ||
 	    !cf_tspan(M.u, AM.t0[AM.a[fn]], AM.t0[AM.a[fn]], &bf, &bt))
 		return 0;
@@ -1449,7 +1635,7 @@ prop_dispatch(const char *src, const char *path, const struct cf_opts *o,
 		chi = 'a';	/* only empty strings */
 	}
 	memset(&in, 0, sizeof in);
-	ps = AM.lst[AM.c[fn]];
+	ps = AM.lst[AM.c[fn] + sp];
 	snprintf(pn, sizeof pn, "%s", sym_str(SM.name[ps]));
 	snprintf(in.name, sizeof in.name, "%s", pn);
 	in.kind = MI_STR;
@@ -1458,9 +1644,39 @@ prop_dispatch(const char *src, const char *path, const struct cf_opts *o,
 	in.clo = clo < 1 ? 1 : clo;
 	in.chi = chi;
 	in.argv = -1;
-	if (lmax > 16 || str_count(&in) > (uint64_t)c->points ||
-	    str_count(&in) < 2)
+	if (lmax > 16 || str_count(&in) < 2)
 		return 0;
+	/* the other arguments: the ranges they were seen in */
+	total = str_count(&in);
+	for (k = 0; k < np; k++) {
+		const char *an = sym_str(SM.name[AM.lst[AM.c[fn] + k]]);
+		sb_printf(&args, "%s%s", k ? ", " : "", an);
+		if ((int)k == sp) {
+			ins[k] = in;
+			continue;
+		}
+		if (OB.hi[fi][k] < OB.lo[fi][k])
+			return 0;
+		memset(&ins[k], 0, sizeof ins[k]);
+		snprintf(ins[k].name, sizeof ins[k].name, "%s", an);
+		ins[k].kind = MI_INT;
+		ins[k].lo = OB.lo[fi][k];
+		ins[k].hi = OB.hi[fi][k];
+		ins[k].argv = -1;
+		total *= (uint64_t)(ins[k].hi - ins[k].lo) + 1;
+		if (total > (uint64_t)c->points) {
+			free(args.p);
+			return 0;
+		}
+		sb_printf(&guard, " && (unsigned long)((long)%s - (%lldL)) <= %lluUL",
+		    an, (long long)ins[k].lo, (unsigned long long)(ins[k].hi -
+		    ins[k].lo));
+	}
+	if (total > (uint64_t)c->points) {
+		free(args.p);
+		free(guard.p);
+		return 0;
+	}
 	for (nt = AM.t0[fn]; nt < AM.t0[AM.a[fn]]; nt++)
 		if (M.u->tk.kind[nt] == CK_ID && M.u->tk.sym[nt] == SM.name[s])
 			break;
@@ -1478,24 +1694,26 @@ prop_dispatch(const char *src, const char *path, const struct cf_opts *o,
 	    "static ", (int)(i0 - from), src + from, orig, (int)(to - i1), src + i1);
 	sb_printf(&t1, "%s%.*s%s%.*s\n", strstr(hdr.p, "static") ? "" :
 	    "static ", (int)(i0 - from), src + from, syn, (int)(to - i1), src + i1);
-	sb_printf(&t1, "%s{\n\tif (ucas_m_inbox(%s, %d, %d, %d, %d))\n"
+	sb_printf(&t1, "%s{\n\tif (ucas_m_inbox(%s, %d, %d, %d, %d)%s)\n"
 	    "\t\treturn %s(%s);\n\treturn %s(%s);\n}", hdr.p, pn, lmin, lmax,
-	    in.clo, in.chi, syn, pn, orig, pn);
+	    in.clo, in.chi, guard.p ? guard.p : "", syn, args.p, orig, args.p);
 	sb_puts(&t1, src + to);
-	resynth_in = &in;
-	res = resynth(t1.p, path, o, c, syn, 1, NULL, NULL, NULL, &cst);
+	resynth_in = ins;
+	res = resynth(t1.p, path, o, c, syn, (int)np, NULL, NULL, NULL, &cst);
 	resynth_in = NULL;
 	free(t1.p);
 	free(hdr.p);
+	free(guard.p);
+	free(args.p);
 	if (!res)
 		return 0;
 	cd->src = res;
 	cd->kind = 7;
 	cd->proved_all = 1;
 	snprintf(cd->what, sizeof cd->what, "dispatch: %s rebuilt over the "
-	    "strings of length %d..%d in [%d, %d] it was called with (exhaustive "
+	    "strings of length %d..%d in [%d, %d]%s it was called with (exhaustive "
 	    "there), the original for any other", name, lmin, lmax, in.clo,
-	    in.chi);
+	    in.chi, np > 1 ? " and the integer ranges" : "");
 	return 1;
 }
 
@@ -2059,6 +2277,9 @@ arch_entry(const char *src, const char *path, const struct cf_opts *o,
 		for (k = 0; k < (int)OB.nar && nc < OB_FNS + OB_SITES + 8; k++) {
 			memset(&cd[nc], 0, sizeof cd[nc]);
 			if (prop_narrow(cur, k, &cd[nc]))
+				nc++;
+			memset(&cd[nc], 0, sizeof cd[nc]);
+			if (nc < OB_FNS + OB_SITES + 8 && prop_bits(cur, k, &cd[nc]))
 				nc++;
 		}
 		{
