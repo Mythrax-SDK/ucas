@@ -47,3 +47,11 @@ c optimize cfront/macro9.c nofile contract cfront/macro9.ucm trace macro
 # tested, not proved, and applied only with approx
 c optimize cfront/macro10.c nofile contract cfront/macro10.ucm macro
 c optimize cfront/macro10.c nofile contract cfront/macro10.ucm macro approx
+#
+# struct layouts from evidence: narrowed field types, bit-fields, the
+# packing order, hottest first, by affinity; each validated and priced,
+# kept only where it pays (here: one array per field, then narrowed)
+c optimize cfront/macro11.c nofile contract cfront/macro11.ucm trace macro
+# a wide record whose two hot fields sit at its ends: reordered so they
+# share a line (accessed through pointers: no structure of arrays)
+c optimize cfront/macro12.c nofile contract cfront/macro12.ucm trace macro

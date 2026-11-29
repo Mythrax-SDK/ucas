@@ -434,6 +434,18 @@ static struct mc_ob {
 	/* functions of one string: the strings they were called with */
 	uint8_t sfn[OB_FNS];
 	int slmin[OB_FNS], slmax[OB_FNS], scmin[OB_FNS], scmax[OB_FNS];
+	/* struct fields (by their field index): accesses, the integers
+	 * stored, and how often two fields of one object are accessed
+	 * within OB_WIN accesses of each other (affinity: Chilimbi,
+	 * Davidson, Larus, PLDI 1999) */
+	uint32_t nfld;
+	uint32_t fld[256];
+	long facc[256];
+	uint8_t fset[256], fnonint[256];
+	int64_t fmin[256], fmax[256];
+	uint32_t aff[256][256];
+	uint64_t rbase[8];
+	int rslot[8], rpos;
 	/* arrays: the range of the integers stored in each */
 	uint32_t nar;
 	uint32_t asym[64];
@@ -1622,6 +1634,46 @@ addr(uint32_t n)
 }
 
 /* the value of an lvalue expression of type t at a */
+/* a struct field accessed at a (stored: v, an integer when isint) */
+static void
+ob_field(uint64_t a, uint32_t f, int store, int isint, int64_t v)
+{
+	uint32_t k, base;
+	int j;
+
+	if (!OB.on || M.inpure)
+		return;
+	for (k = 0; k < OB.nfld && OB.fld[k] != f; k++)
+		;
+	if (k == OB.nfld) {
+		if (k == 256)
+			return;
+		OB.fld[k] = f;
+		OB.nfld++;
+	}
+	OB.facc[k]++;
+	if (store) {
+		if (!isint)
+			OB.fnonint[k] = 1;
+		else if (!OB.fset[k]) {
+			OB.fset[k] = 1;
+			OB.fmin[k] = OB.fmax[k] = v;
+		} else {
+			OB.fmin[k] = v < OB.fmin[k] ? v : OB.fmin[k];
+			OB.fmax[k] = v > OB.fmax[k] ? v : OB.fmax[k];
+		}
+	}
+	base = (uint32_t)0;
+	(void)base;
+	a -= CT.foff[f];
+	for (j = 0; j < 8; j++)
+		if (OB.rbase[j] == a && OB.rslot[j] != (int)k && OB.rslot[j] >= 0)
+			OB.aff[OB.rslot[j]][k]++, OB.aff[k][OB.rslot[j]]++;
+	OB.rbase[OB.rpos] = a;
+	OB.rslot[OB.rpos] = (int)k;
+	OB.rpos = (OB.rpos + 1) & 7;
+}
+
 /* bit-fields: the unit of the field's type at a; the bits, as GCC and
  * clang read them (a plain int bit-field is signed) */
 static int
@@ -1669,8 +1721,11 @@ rvalue_at(uint64_t a, uint32_t n)
 	if (is_bf(n)) {
 		if (mem_access(n))
 			MEMC(a, CT.size[ct_unqual(CT.fty[AM.iv[n]])]);
+		ob_field(a, (uint32_t)AM.iv[n], 0, 0, 0);
 		return bf_load(a, (uint32_t)AM.iv[n], n);
 	}
+	if (OB.on && (AM.kind[n] == CA_MEMBER || AM.kind[n] == CA_ARROW))
+		ob_field(a, (uint32_t)AM.iv[n], 0, 0, 0);
 
 	if (c == TC_AGG) {
 		if (CT.kind[t] == CT_ARRAY)
@@ -1730,8 +1785,17 @@ init_obj(uint64_t a, uint32_t ty, uint32_t in, uint32_t at)
 					struct mv v = eval(e);
 					bf_store(a + CT.foff[f], f, conv(v, M.dty[e],
 					    ct_unqual(CT.fty[f]), at), at);
-				} else
+					ob_field(a + CT.foff[f], f, 1, 1, (int64_t)bf_load(a +
+					    CT.foff[f], f, at).u);
+				} else {
 					init_obj(a + CT.foff[f], CT.fty[f], e, at);
+					if (OB.on && tcls(CT.fty[f]) == TC_INT &&
+					    AM.kind[e] != CA_INIT)
+						ob_field(a + CT.foff[f], f, 1, 1, (int64_t)mload(a +
+						    CT.foff[f], ct_unqual(CT.fty[f]), at).u);
+					else if (OB.on)
+						ob_field(a + CT.foff[f], f, 1, 0, 0);
+				}
 			}
 			return;
 		}
@@ -1780,6 +1844,7 @@ incdec(uint32_t n)
 		    n);
 		bf_store(a, f, nw, n);
 		nw = bf_load(a, f, n);
+		ob_field(a, f, 1, 1, (int64_t)nw.u);
 		return post ? old : nw;
 	}
 	old = mload(a, lt, n);
@@ -1792,6 +1857,9 @@ incdec(uint32_t n)
 		nw = conv(nw, rt, lt, n);
 	}
 	mstore(a, lt, nw, n);
+	if (OB.on && (AM.kind[lv] == CA_MEMBER || AM.kind[lv] == CA_ARROW))
+		ob_field(a, (uint32_t)AM.iv[lv], 1, tcls(lt) == TC_INT,
+		    (int64_t)nw.u);
 	return post ? old : nw;
 }
 
@@ -1817,6 +1885,7 @@ assign(uint32_t n)
 			v = conv(arith(op, old, lt, r, M.dty[rv], rt, n), rt, lt, n);
 		}
 		bf_store(a, f, v, n);
+		ob_field(a, f, 1, 1, (int64_t)bf_load(a, f, n).u);
 		return bf_load(a, f, n);
 	}
 	if (op == '=') {
@@ -1824,6 +1893,9 @@ assign(uint32_t n)
 		if (mem_access(lv))
 			MEMC(a, CT.size[lt]);
 		store_to(a, lt, r, M.dty[rv], n);
+		if (OB.on && (AM.kind[lv] == CA_MEMBER || AM.kind[lv] == CA_ARROW))
+			ob_field(a, (uint32_t)AM.iv[lv], 1, tcls(lt) == TC_INT,
+			    tcls(lt) == TC_INT ? (int64_t)conv(r, M.dty[rv], lt, n).u : 0);
 		return tcls(lt) == TC_AGG ? mvi(a) : conv(r, M.dty[rv], lt, n);
 	}
 	{
@@ -1842,6 +1914,9 @@ assign(uint32_t n)
 		v = arith(op, old, lt, r, M.dty[rv], rt, n);
 		v = conv(v, tcls(lt) == TC_PTR ? lt : rt, lt, n);
 		mstore(a, lt, v, n);
+		if (OB.on && (AM.kind[lv] == CA_MEMBER || AM.kind[lv] == CA_ARROW))
+			ob_field(a, (uint32_t)AM.iv[lv], 1, tcls(lt) == TC_INT,
+			    (int64_t)v.u);
 		return v;
 	}
 }

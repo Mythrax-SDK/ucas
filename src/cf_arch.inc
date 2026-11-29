@@ -1499,6 +1499,461 @@ prop_dispatch(const char *src, const char *path, const struct cf_opts *o,
 	return 1;
 }
 
+/* ---- struct layout: field types, bit-fields, field order ---- */
+
+/*
+ * Each from evidence, each validated and priced: never "reorder because
+ * a rule says so" (a language that always packs, as Rust's default
+ * layout may, can split fields used together across lines).  The
+ * candidates: narrowed field types (bytes), bit-fields for fields of
+ * small ranges, the order that packs (only when it shrinks the struct),
+ * the hottest fields first, and fields grouped by affinity (how often
+ * two are accessed close together on one object: T. M. Chilimbi, B.
+ * Davidson, J. R. Larus, "Cache-conscious structure definition", PLDI
+ * 1999; R. Hundt, S. Mannarswamy, D. Chakrabarti, "Practical structure
+ * layout optimization and advice", CGO 2006).
+ */
+
+#define SL_MAXF 32
+struct slayout {
+	uint32_t st;		/* the struct type */
+	uint32_t lb, rb;	/* its body's braces (tokens) */
+	int nf;
+	uint32_t f[SL_MAXF];	/* field indices, in declared order */
+	int slot[SL_MAXF];	/* OB.fld slot, -1 never accessed */
+	uint8_t fixed[SL_MAXF];	/* address taken: its type stays */
+};
+
+static int
+ob_slot(uint32_t f)
+{
+	uint32_t k;
+
+	for (k = 0; k < OB.nfld; k++)
+		if (OB.fld[k] == f)
+			return (int)k;
+	return -1;
+}
+
+/* the body of struct st in the main file: its braces */
+static int
+struct_body(uint32_t st, uint32_t *lb, uint32_t *rb)
+{
+	uint32_t t, q;
+	size_t l;
+
+	for (t = 0; t + 2 < M.u->tk.n; t++) {
+		const char *x = cf_tok_text(M.u, t, &l);
+		uint32_t b = t + 1, s2;
+		int depth = 0, ok;
+		if (M.u->tk.file[t] != 0 || l != 6 || memcmp(x, "struct", 6))
+			continue;
+		if (M.u->tk.kind[b] == CK_ID) {
+			if (!CT.tag[st] || M.u->tk.sym[b] != CT.tag[st])
+				continue;
+			b++;
+		} else if (CT.tag[st])
+			continue;
+		x = cf_tok_text(M.u, b, &l);
+		if (l != 1 || x[0] != '{')
+			continue;
+		for (q = b; q < M.u->tk.n; q++) {
+			x = cf_tok_text(M.u, q, &l);
+			if (l == 1 && x[0] == '{')
+				depth++;
+			else if (l == 1 && x[0] == '}' && --depth == 0)
+				break;
+			if (depth > 1)
+				return 0;	/* a struct defined inside */
+		}
+		if (q >= M.u->tk.n)
+			return 0;
+		ok = 1;
+		if (!CT.tag[st]) {
+			/* typedef struct { ... } NAME: NAME's type is st */
+			ok = 0;
+			if (M.u->tk.kind[q + 1] == CK_ID)
+				for (s2 = 0; s2 < SM.n; s2++)
+					if (SM.kind[s2] == CS_TYPEDEF && SM.name[s2] ==
+					    M.u->tk.sym[q + 1] && ct_unqual(SM.ty[s2]) == st)
+						ok = 1;
+		}
+		if (!ok)
+			continue;
+		*lb = b;
+		*rb = q;
+		return 1;
+	}
+	return 0;
+}
+
+static int
+slayout_get(uint32_t st, struct slayout *L)
+{
+	uint32_t k, n;
+
+	memset(L, 0, sizeof *L);
+	L->st = st;
+	if (CT.kind[st] != CT_STRUCT || CT.nf[st] < 2 || CT.nf[st] > SL_MAXF ||
+	    !struct_body(st, &L->lb, &L->rb))
+		return 0;
+	L->nf = (int)CT.nf[st];
+	for (k = 0; k < CT.nf[st]; k++) {
+		uint32_t f = CT.fst[st] + k, ft = CT.fty[f];
+		struct sbuf t = {0};
+		L->f[k] = f;
+		L->slot[k] = ob_slot(f);
+		/* a type that cannot be written back (an anonymous struct) */
+		if ((CT.kind[ft] == CT_STRUCT || CT.kind[ft] == CT_UNION) &&
+		    !CT.tag[ft]) {
+			free(t.p);
+			return 0;
+		}
+		free(t.p);
+	}
+	for (n = 1; n < AM.n; n++) {
+		uint32_t a;
+		if (AM.kind[n] != CA_ADDR)
+			continue;
+		a = strip_icast(AM.a[n]);
+		if (AM.kind[a] == CA_MEMBER || AM.kind[a] == CA_ARROW)
+			for (k = 0; k < (uint32_t)L->nf; k++)
+				if (L->f[k] == (uint32_t)AM.iv[a])
+					L->fixed[k] = 1;
+	}
+	return 1;
+}
+
+/* the positional initializers of st (with every element a struct's
+ * own braces): their edits for the order ord (old index of each new
+ * position) */
+static int
+reorder_inits(const struct slayout *L, const int *ord, struct arch_edit *ed,
+    int *ne, int max)
+{
+	uint32_t n, k;
+
+	for (n = 1; n < AM.n; n++) {
+		uint32_t ty = AM.ty[n], i0, i1;
+		struct sbuf b = {0};
+		if (AM.kind[n] != CA_INIT)
+			continue;
+		if (CT.kind[ty] == CT_ARRAY && ct_unqual(CT.base[ty]) == L->st) {
+			/* elements of an array of st: each its own braces */
+			for (k = 0; k < AM.b[n]; k++)
+				if (AM.kind[AM.lst[AM.a[n] + k]] != CA_INIT)
+					return 0;
+			continue;
+		}
+		if (ct_unqual(ty) != L->st)
+			continue;
+		if (*ne >= max || !cf_span(M.u, n, &i0, &i1))
+			return 0;
+		sb_puts(&b, "{ ");
+		for (k = 0; k < (uint32_t)L->nf; k++) {
+			int o = ord[k];
+			if (k)
+				sb_puts(&b, ", ");
+			if ((uint32_t)o < AM.b[n]) {
+				uint32_t el = AM.lst[AM.a[n] + o], e0, e1;
+				if (AM.d[el] || !cf_span(M.u, el, &e0, &e1)) {
+					free(b.p);
+					return 0;
+				}
+				sb_printf(&b, "%.*s", (int)(e1 - e0), M.u->ftext[0] + e0);
+			} else
+				sb_puts(&b, "0");
+		}
+		sb_puts(&b, " }");
+		ed[*ne].from = i0;
+		ed[*ne].to = i1;
+		ed[(*ne)++].with = b.p;
+	}
+	return 1;
+}
+
+static uint32_t
+basic_of(const char *nm)
+{
+	if (!strcmp(nm, "unsigned char"))
+		return ct_basic(CT_UCHAR);
+	if (!strcmp(nm, "signed char"))
+		return ct_basic(CT_SCHAR);
+	if (!strcmp(nm, "unsigned short"))
+		return ct_basic(CT_USHORT);
+	if (!strcmp(nm, "short"))
+		return ct_basic(CT_SHORT);
+	if (!strcmp(nm, "int"))
+		return ct_basic(CT_INT);
+	return ct_basic(CT_LONG);
+}
+
+/* the range of field k's values: what was stored, and 0 (statics and
+ * calloc start there) */
+static int
+field_range(const struct slayout *L, int k, int64_t *lo, int64_t *hi)
+{
+	int sl = L->slot[k];
+	uint32_t ft = CT.fty[L->f[k]];
+
+	if (L->fixed[k] || tcls(ft) != TC_INT || CT.kind[ft] == CT_ENUM ||
+	    sl < 0 || OB.fnonint[sl])
+		return 0;
+	*lo = OB.fset[sl] ? (OB.fmin[sl] < 0 ? OB.fmin[sl] : 0) : 0;
+	*hi = OB.fset[sl] ? (OB.fmax[sl] > 0 ? OB.fmax[sl] : 0) : 0;
+	return 1;
+}
+
+static int
+bits_needed(int64_t lo, int64_t hi, int *sgn)
+{
+	int w;
+
+	*sgn = lo < 0;
+	for (w = 1; w < 32; w++)
+		if (*sgn ? (lo >= -(1LL << (w - 1)) && hi < (1LL << (w - 1))) :
+		    (uint64_t)hi < (1ULL << w))
+			return w;
+	return 32;
+}
+
+/*
+ * One layout: types[k] for field k (0: as it is), bits[k] (0: no
+ * bit-field), the order ord; the struct's body rewritten and, when the
+ * order changes, every positional initializer of it.
+ */
+static char *
+slayout_apply(const char *src, const struct slayout *L, const uint32_t *types,
+    const int *bits, const int *ord)
+{
+	struct arch_edit ed[260];
+	int ne = 0, k, z, moved = 0;
+	uint32_t from, to, dummy;
+	struct sbuf b = {0};
+	char *res;
+
+	if (!tok_span(L->lb, &from, &dummy) || !tok_span(L->rb, &dummy, &to))
+		return NULL;
+	sb_puts(&b, "{\n");
+	for (k = 0; k < L->nf; k++) {
+		int o = ord[k];
+		uint32_t f = L->f[o], ty = types[o] ? types[o] : CT.fty[f];
+		int w = bits[o] ? bits[o] : CT.fbits[f];
+		moved |= o != k;
+		sb_puts(&b, "\t");
+		if (bits[o]) {
+			/* the unit: unsigned or int, as wide as the field was */
+			ty = ct_basic(ct_is_signed(ty) ? CT_INT : CT_UINT);
+		}
+		ct_str(&b, ty, sym_str(CT.fname[f]));
+		if (w)
+			sb_printf(&b, " : %d", w);
+		sb_puts(&b, ";\n");
+	}
+	sb_puts(&b, "}");
+	ed[ne].from = from;
+	ed[ne].to = to;
+	ed[ne++].with = b.p;
+	if (moved && !reorder_inits(L, ord, ed, &ne, 260)) {
+		for (z = 0; z < ne; z++)
+			free(ed[z].with);
+		return NULL;
+	}
+	res = splice_n(src, ed, ne);
+	for (z = 0; z < ne; z++)
+		free(ed[z].with);
+	return res;
+}
+
+static const char *
+struct_name(uint32_t st)
+{
+	static char b[80];
+
+	snprintf(b, sizeof b, "struct %s", CT.tag[st] ? sym_str(CT.tag[st]) :
+	    "(typedef)");
+	return b;
+}
+
+/* the candidates for struct st: up to 5 */
+static int
+prop_struct(const char *src, uint32_t st, struct arch_cand *cd, int max)
+{
+	struct slayout L;
+	uint32_t types[SL_MAXF];
+	int bits[SL_MAXF], ord[SL_MAXF], k, j, n = 0, any;
+	long acc[SL_MAXF];
+
+	if (!slayout_get(st, &L))
+		return 0;
+	for (k = 0, any = 0; k < L.nf; k++) {
+		acc[k] = L.slot[k] >= 0 ? OB.facc[L.slot[k]] : 0;
+		any |= acc[k] > 0;
+	}
+	if (!any)
+		return 0;
+	for (k = 0; k < L.nf; k++)
+		ord[k] = k;
+	/* narrow: each integer field to the bytes its values need */
+	memset(types, 0, sizeof types);
+	memset(bits, 0, sizeof bits);
+	{
+		struct sbuf w = {0};
+		for (k = 0, any = 0; k < L.nf; k++) {
+			int64_t lo, hi;
+			const char *nt;
+			uint32_t ft = CT.fty[L.f[k]];
+			if (CT.fbits[L.f[k]] || !field_range(&L, k, &lo, &hi))
+				continue;
+			nt = int_ctype(lo, hi);
+			if (CT.size[basic_of(nt)] >= CT.size[ft])
+				continue;
+			types[k] = basic_of(nt);
+			sb_printf(&w, "%s%s %s in [%lld, %lld]", any ? ", " : "", nt,
+			    sym_str(CT.fname[L.f[k]]), (long long)lo, (long long)hi);
+			any = 1;
+		}
+		if (any && n < max && (cd[n].src = slayout_apply(src, &L, types, bits,
+		    ord)) != NULL) {
+			cd[n].kind = 8;
+			snprintf(cd[n].what, sizeof cd[n].what, "narrow the fields of %s: "
+			    "%s", struct_name(st), w.p);
+			n++;
+		}
+		free(w.p);
+	}
+	/* bit-fields: the fields of small ranges, by the bits they need,
+	 * next to one another (after the others, hottest first) */
+	memset(types, 0, sizeof types);
+	{
+		struct sbuf w = {0};
+		int nb = 0, o = 0;
+		for (k = 0; k < L.nf; k++) {
+			int64_t lo, hi;
+			int sg, b;
+			uint32_t ft = CT.fty[L.f[k]];
+			if (CT.fbits[L.f[k]] || !field_range(&L, k, &lo, &hi))
+				continue;
+			b = bits_needed(lo, hi, &sg);
+			if (b > 16 || b >= 8 * (int)CT.size[ft] || (b % 8 == 0 &&
+			    b < 8 * (int)CT.size[ft] && 0))
+				continue;
+			bits[k] = b;
+			types[k] = sg ? ct_basic(CT_INT) : ct_basic(CT_UINT);
+			sb_printf(&w, "%s%s:%d", nb ? ", " : "",
+			    sym_str(CT.fname[L.f[k]]), b);
+			nb++;
+		}
+		if (nb >= 2) {
+			for (k = 0; k < L.nf; k++)
+				if (!bits[k])
+					ord[o++] = k;
+			for (k = 0; k < L.nf; k++)
+				if (bits[k])
+					ord[o++] = k;
+			if (n < max && (cd[n].src = slayout_apply(src, &L, types, bits,
+			    ord)) != NULL) {
+				cd[n].kind = 9;
+				snprintf(cd[n].what, sizeof cd[n].what, "bit-fields in %s: "
+				    "%s (their ranges as seen)", struct_name(st), w.p);
+				n++;
+			}
+		}
+		free(w.p);
+		memset(bits, 0, sizeof bits);
+		memset(types, 0, sizeof types);
+	}
+	/* pack: by alignment, when it makes the struct smaller */
+	{
+		uint32_t sz = 0, al = 1, a2;
+		int c;
+		for (k = 0; k < L.nf; k++)
+			ord[k] = k;
+		for (k = 1; k < L.nf; k++)	/* a stable sort, largest first */
+			for (j = k; j > 0 && CT.align[CT.fty[L.f[ord[j - 1]]]] <
+			    CT.align[CT.fty[L.f[ord[j]]]]; j--)
+				c = ord[j], ord[j] = ord[j - 1], ord[j - 1] = c;
+		for (k = 0; k < L.nf; k++) {
+			uint32_t ft = CT.fty[L.f[ord[k]]];
+			a2 = CT.align[ft] ? CT.align[ft] : 1;
+			sz = (sz + a2 - 1) / a2 * a2 + CT.size[ft];
+			al = a2 > al ? a2 : al;
+		}
+		sz = (sz + al - 1) / al * al;
+		for (k = 0; k < L.nf && !CT.fbits[L.f[k]]; k++)
+			;
+		if (k == L.nf && sz < CT.size[st] && n < max &&
+		    (cd[n].src = slayout_apply(src, &L, types, bits, ord)) != NULL) {
+			cd[n].kind = 10;
+			snprintf(cd[n].what, sizeof cd[n].what, "pack %s: its fields by "
+			    "alignment, %u bytes instead of %u", struct_name(st), sz,
+			    CT.size[st]);
+			n++;
+		}
+	}
+	/* hot first: by accesses */
+	{
+		int c, same = 1;
+		for (k = 0; k < L.nf; k++)
+			ord[k] = k;
+		for (k = 1; k < L.nf; k++)
+			for (j = k; j > 0 && acc[ord[j - 1]] < acc[ord[j]]; j--)
+				c = ord[j], ord[j] = ord[j - 1], ord[j - 1] = c;
+		for (k = 0; k < L.nf; k++)
+			same &= ord[k] == k;
+		if (!same && n < max &&
+		    (cd[n].src = slayout_apply(src, &L, types, bits, ord)) != NULL) {
+			cd[n].kind = 11;
+			snprintf(cd[n].what, sizeof cd[n].what, "order %s hottest first: "
+			    "%s (%ld accesses) leads", struct_name(st),
+			    sym_str(CT.fname[L.f[ord[0]]]), acc[ord[0]]);
+			n++;
+		}
+	}
+	/* affinity: the hottest field, then the one most often accessed
+	 * with those placed, and so on */
+	{
+		uint8_t used[SL_MAXF];
+		int same = 1, best = 0, c;
+		memset(used, 0, sizeof used);
+		for (k = 1; k < L.nf; k++)
+			if (acc[k] > acc[best])
+				best = k;
+		ord[0] = best;
+		used[best] = 1;
+		for (c = 1; c < L.nf; c++) {
+			long bw = -1;
+			int bi = -1;
+			for (k = 0; k < L.nf; k++) {
+				long wsum = 0;
+				int q;
+				if (used[k])
+					continue;
+				for (q = 0; q < c; q++)
+					if (L.slot[k] >= 0 && L.slot[ord[q]] >= 0)
+						wsum += OB.aff[L.slot[k]][L.slot[ord[q]]];
+				if (wsum > bw || (wsum == bw && acc[k] > acc[bi]))
+					bw = wsum, bi = k;
+			}
+			ord[c] = bi;
+			used[bi] = 1;
+		}
+		for (k = 0; k < L.nf; k++)
+			same &= ord[k] == k;
+		if (!same && n < max &&
+		    (cd[n].src = slayout_apply(src, &L, types, bits, ord)) != NULL) {
+			cd[n].kind = 12;
+			snprintf(cd[n].what, sizeof cd[n].what, "order %s by affinity: %s "
+			    "with %s (accessed together %u times)", struct_name(st),
+			    sym_str(CT.fname[L.f[ord[0]]]), sym_str(CT.fname[
+			    L.f[ord[1]]]), L.slot[ord[0]] >= 0 && L.slot[ord[1]] >= 0 ?
+			    OB.aff[L.slot[ord[0]]][L.slot[ord[1]]] : 0);
+			n++;
+		}
+	}
+	return n;
+}
+
 /* ---- the search ---- */
 
 /* c optimize on src, without the macro pass: its output */
@@ -1555,7 +2010,7 @@ arch_entry(const char *src, const char *path, const struct cf_opts *o,
 	r->cost0 = cost;
 	best = cost;
 	for (round = 0; round < 6; round++) {
-		struct arch_cand cd[OB_FNS + OB_SITES + 40];
+		struct arch_cand cd[OB_FNS + OB_SITES + 48];
 		int nc = 0, k, bi = -1;
 		double bc = best;
 		struct cf_unit u;
@@ -1607,13 +2062,33 @@ arch_entry(const char *src, const char *path, const struct cf_opts *o,
 				nc++;
 		}
 		{
-			uint32_t g;
+			uint32_t g, sts[16];
+			int nst = 0, z;
 			for (g = 0; g < SM.n && nc < OB_FNS + OB_SITES + 16; g++) {
 				if (SM.kind[g] != CS_GLOBAL && SM.kind[g] != CS_LOCAL)
 					continue;
 				memset(&cd[nc], 0, sizeof cd[nc]);
 				if (prop_soa(cur, g, &cd[nc]))
 					nc++;
+			}
+			/* the structs of the file (their tags and typedef names) */
+			for (g = 0; g < SM.n && nst < 16; g++) {
+				uint32_t st;
+				if (SM.kind[g] != CS_TYPEDEF ||
+				    CT.kind[SM.ty[g]] != CT_STRUCT)
+					continue;
+				st = ct_unqual(SM.ty[g]);
+				for (z = 0; z < nst && sts[z] != st; z++)
+					;
+				if (z == nst)
+					sts[nst++] = st;
+			}
+			for (z = 0; z < nst && nc < OB_FNS + OB_SITES + 34; z++) {
+				int q, got;
+				for (q = 0; q < 5; q++)
+					memset(&cd[nc + q], 0, sizeof cd[0]);
+				got = prop_struct(cur, sts[z], &cd[nc], 5);
+				nc += got;
 			}
 		}
 		/* the functions to rebuild over their whole parameter types */
