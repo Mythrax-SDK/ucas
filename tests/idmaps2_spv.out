@@ -3,16 +3,16 @@
 > use gt1030
 cost model: gt1030
 > spvsimplify nofile nofunctions
-simplify: 84 SPIR-V instructions, 0 rewrites proved by SAT (bit-precise: equal for every input), 2 maps of one value made a table or a multiply (derived, below), 11 dead instructions removed
-  integer arithmetic cost under gt1030 (each instruction once): 26.375 -> 15 (-43.1%)
+simplify: 84 SPIR-V instructions, 0 rewrites proved by SAT (bit-precise: equal for every input), 2 maps of one value made a table or a multiply (derived, below), 10 dead instructions removed
+  integer arithmetic cost under gt1030 (each instruction once): 26.375 -> 14 (-46.9%)
   by kind:
-       2  a map of one small-range value as a table or a multiply and a shift  -12.375
+       2  a map of one small-range value as a table or a multiply and a shift  -14.75
   rewrites:
     %54 = OpSelect %uint %51 %uint_5 %49
       ->  0x44446295 >> ((%27 & 7) << 2) & 15   (a map of one small-range value as a table or a multiply and a shift; -8.625)
       (line 11: t = k == 0u ? 5u : t;)
     %64 = OpLogicalOr %bool %61 %63
-      ->  bool(0x52 >> (%27 & 7))   (a map of one small-range value as a table or a multiply and a shift; -3.75)
+      ->  bool(0x52 >> (%27 & 7))   (a map of one small-range value as a table or a multiply and a shift; -6.125)
       (line 12: bool odd = k == 1u || k == 4u || k == 6u;)
   divisibility tests and maps of one value (derived by idrw.c: a multiply and a compare, a table in one constant, a multiply and a shift; kept under gt1030):
     %54 = OpSelect %uint %51 %uint_5 %49
@@ -25,15 +25,14 @@ simplify: 84 SPIR-V instructions, 0 rewrites proved by SAT (bit-precise: equal f
       bits [4*i, 4*i + 4) of 0x44446295 hold the value at %27 & 7 = i: shifting right by that many bits times %27 & 7 and masking reads it
       the read costs 5 under gt1030, the other layouts: 4-bit entries less the least value 6, 3-bit entries less the least value 7
     %64 = OpLogicalOr %bool %61 %63
-      ->  bool(0x52 >> (%27 & 7))   (cost 10.125 -> 6.375)
+      ->  bool(0x52 >> (%27 & 7))   (cost 10.125 -> 4)
       (line 12: bool odd = k == 1u || k == 4u || k == 6u;)
       the map %27 & 7 == 1 || %27 & 7 == 4 || %27 & 7 == 6 of %27 & 7 as a table in one constant (8 entries of 1 bit)
-      the price counts 2.375 for what it drops that something else reads too: that stays
       holds where %27 & 7 in [0, 7] (interval arithmetic over the parameters' ranges)
       %27 & 7 == 1 || %27 & 7 == 4 || %27 & 7 == 6 at %27 & 7 = 0..7 is [0, 1, 0, 0, 1, 0, 1, 0] (evaluated at each of the 8)
       bits [1*i, 1*i + 1) of 0x52 hold the value at %27 & 7 = i: shifting right by %27 & 7 and taking the low bit reads it
   proved; the operands' definitions were expanded up to 16 levels, the rest (loads, loop phis, spec constants) are free inputs
-  (nofile: simplified.spvasm, 2777 bytes, checksum 56c1aade)
+  (nofile: simplified.spvasm, 2716 bytes, checksum 16235d6e)
   note: the ```glsl block was compiled to SPIR-V with glslangValidator
   optimized with spirv-opt -O (what follows is beyond that)
 > use gt1030

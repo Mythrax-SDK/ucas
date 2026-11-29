@@ -4822,6 +4822,154 @@ first_arg(const struct sins *I)
 	return !strcmp(I->op, "OpExtInst") ? 3 : 1;
 }
 
+/*
+ * A phi at a selection merge as a select: the merge's header ends in
+ * OpBranchConditional %c %T %F, and of the phi's two ways in, one comes
+ * from the true side (from T or a block reached from it without passing
+ * the header or the merge, or from the header when T is the merge) and
+ * the other from the false side; then the phi is %c ? (the true side's
+ * value) : (the false side's).  Structured control flow enters a
+ * construct only through its header, so the side a way in lies on is
+ * the side the branch took.  CFG holds each instruction's block and each
+ * merge's header while idrw_pass reads phis this way.
+ */
+static struct {
+	int *blk;		/* per original instruction: its block's label */
+	int *hdr;		/* per id: the OpSelectionMerge naming it, -1 */
+	int nid;
+	int bycond;		/* evalid takes such a phi's way by its condition */
+} CFG;
+
+static void
+cfg_open(void)
+{
+	int k, cur = -1;
+
+	CFG.nid = V.nid + 1024;
+	CFG.blk = xmalloc(((size_t)SP.orig_nin + 1) * sizeof *CFG.blk);
+	CFG.hdr = xmalloc((size_t)CFG.nid * sizeof *CFG.hdr);
+	for (k = 0; k < CFG.nid; k++)
+		CFG.hdr[k] = -1;
+	for (k = 0; k < SP.orig_nin; k++) {
+		const struct sins *I = &V.in[k];
+		if (!strcmp(I->op, "OpLabel"))
+			cur = I->res;
+		else if (!strcmp(I->op, "OpFunctionEnd"))
+			cur = -1;
+		CFG.blk[k] = cur;
+		if (!strcmp(I->op, "OpSelectionMerge") && I->nop >= 1) {
+			int m = idx(I->opnd[0]);
+			if (m >= 0 && m < CFG.nid)
+				CFG.hdr[m] = k;
+		}
+	}
+}
+
+static void
+cfg_close(void)
+{
+	free(CFG.blk);
+	free(CFG.hdr);
+	memset(&CFG, 0, sizeof CFG);
+}
+
+/* the blocks reached from x without passing h or m get the bit tag */
+static void
+cfg_reach(int x, int h, int m, uint8_t *mark, int tag)
+{
+	int *st = xmalloc(((size_t)CFG.nid + 1) * sizeof *st), sp = 0;
+
+	st[sp++] = x;
+	while (sp) {
+		int b = st[--sp], pc, q;
+		if (b < 0 || b >= CFG.nid || b == h || b == m || (mark[b] & tag) ||
+		    V.id[b].kind != K_LABEL)
+			continue;
+		mark[b] |= (uint8_t)tag;
+		for (pc = V.id[b].label_at + 1; pc < SP.orig_nin &&
+		    strcmp(V.in[pc].op, "OpLabel"); pc++) {
+			const struct sins *T2 = &V.in[pc];
+			int from = !strcmp(T2->op, "OpBranch") ? 0 :
+			    !strcmp(T2->op, "OpBranchConditional") ? 1 :
+			    !strcmp(T2->op, "OpSwitch") ? 1 : -1;
+			if (from < 0)
+				continue;
+			for (q = from; q < T2->nop && sp < CFG.nid; q++)
+				if (T2->opnd[q][0] == '%' && (q < 3 ||
+				    strcmp(T2->op, "OpSwitch") || q % 2))
+					st[sp++] = idx(T2->opnd[q]);
+			break;
+		}
+	}
+	free(st);
+}
+
+/*
+ * Instruction k as such a phi: its condition and the two sides' values;
+ * side, when given, gets every block of either side marked.  0 when it
+ * is not one.
+ */
+static int
+phi_sel(int k, int *cond, int *vt, int *vf, uint8_t *side)
+{
+	const struct sins *I, *B;
+	int M, H, s, T, F, i, way[2] = {-1, -1};
+	uint8_t *mark;
+
+	if (!CFG.blk || k < 0 || k >= SP.orig_nin || SP.dead[k])
+		return 0;
+	I = &V.in[k];
+	if (strcmp(I->op, "OpPhi") || I->nop != 5 ||
+	    !int_width(idx(I->opnd[0])))
+		return 0;
+	M = CFG.blk[k];
+	if (M < 0 || M >= CFG.nid || (s = CFG.hdr[M]) < 0 ||
+	    s + 1 >= SP.orig_nin)
+		return 0;
+	B = &V.in[s + 1];
+	if (strcmp(B->op, "OpBranchConditional") || B->nop < 3)
+		return 0;
+	H = CFG.blk[s];
+	T = idx(B->opnd[1]);
+	F = idx(B->opnd[2]);
+	if (T == F)
+		return 0;
+	mark = xcalloc((size_t)CFG.nid, 1);
+	if (T != M)
+		cfg_reach(T, H, M, mark, 1);
+	if (F != M)
+		cfg_reach(F, H, M, mark, 2);
+	for (i = 0; i < 2; i++) {
+		int P = idx(I->opnd[2 + 2 * i]), sd;
+		sd = P == H ? (T == M ? 1 : 0) | (F == M ? 2 : 0) :
+		    P >= 0 && P < CFG.nid ? mark[P] : 0;
+		if ((sd != 1 && sd != 2) || way[sd - 1] >= 0) {
+			free(mark);
+			return 0;
+		}
+		way[sd - 1] = i;
+	}
+	if (side)
+		for (i = 0; i < CFG.nid; i++)
+			if (mark[i])
+				side[i] = 1;
+	free(mark);
+	*cond = idx(B->opnd[0]);
+	*vt = idx(I->opnd[1 + 2 * way[0]]);
+	*vf = idx(I->opnd[1 + 2 * way[1]]);
+	return 1;
+}
+
+/* the first instruction after the phis (and line markers) at k */
+static int
+after_phis(int k)
+{
+	while (k < SP.orig_nin && (!strcmp(V.in[k].op, "OpPhi") ||
+	    !strcmp(V.in[k].op, "OpLine") || !strcmp(V.in[k].op, "OpNoLine")))
+		k++;
+	return k;
+}
+
 /* ---- concrete values (the interpreter's arithmetic) ---- */
 
 static uint64_t
@@ -4850,7 +4998,7 @@ leafval(int id, int w)
 static uint64_t
 evalid(int id)
 {
-	int k, rt, at, i, base, w;
+	int k, rt, at, i, base, w, pc, pt, pf;
 	const struct sins *I;
 	uint64_t x[4] = {0}, r;
 	int ok = 1;
@@ -4862,6 +5010,8 @@ evalid(int id)
 	k = SP.def[id];
 	if (V.id[id].kind == K_CONST && !V.id[id].spec)
 		r = V.id[id].c[0] & wmask(w ? w : 64);
+	else if (k >= 0 && CFG.bycond && phi_sel(k, &pc, &pt, &pf, NULL))
+		r = evalid((evalid(pc) & 1) ? pt : pf);
 	else if (k >= 0 && fwd_phi(k)) {
 		/* the sample takes one of the ways in */
 		int np = (V.in[k].nop - 1) / 2;
@@ -6998,6 +7148,12 @@ struct spvdot {
 	int ndot;		/* dot instructions written */
 	int rdsel;		/* also read compares, selects, bools */
 	int tybool;		/* the module's bool type id, -1 */
+	int rdphi;		/* and a phi at a selection merge as a select */
+	int nphi;		/* phis read so */
+	uint8_t *side;		/* per id: a block on a side of one of them */
+	int reuse;		/* dot_emit takes an instruction read into c for
+				 * its node where that one is there already */
+	int root;		/* the id being rewritten */
 };
 
 static int dotcaps;		/* the module needs the dot capabilities */
@@ -7070,6 +7226,17 @@ spv_node(struct spvdot *c, int id, int depth)
 		return c->memo[id] = mk_const_i(t, int_norm(t,
 		    (int64_t)V.id[id].c[0]));
 	k = SP.def[id];
+	if (c->rdphi && t && depth <= 16) {
+		int pc, pt, pf;
+		if (phi_sel(k, &pc, &pt, &pf, c->side) &&
+		    spv_ty_c(c, V.id[res_of(pc)].type) == TY_BOOL) {
+			c->nphi++;
+			x[0] = spv_node(c, pc, depth + 1);
+			x[1] = mk_cast(t, spv_node(c, pt, depth + 1));
+			x[2] = mk_cast(t, spv_node(c, pf, depth + 1));
+			return c->memo[id] = mk_cast(t, mk_sel(x[0], x[1], x[2]));
+		}
+	}
 	if (!t || k < 0 || SP.dead[k] || !pure_ins(k) || depth > 16)
 		return c->memo[id] = spv_leaf(c, id);
 	I = &V.in[k];
@@ -7227,6 +7394,35 @@ ty_id(struct spvdot *c, ty_t t)
 	return c->ty32[TYK(t) == K_SINT];
 }
 
+static int read_as_ins(const struct spvdot *c, int id);
+
+/*
+ * The module's own instruction that computes node n and is there where
+ * the rewrite is written: one read into c (its value is n), of n's type,
+ * not the root and not removed, and, through a phi read as a select, not
+ * on a side of it (a side's values are there on that side only); -1.
+ * What the root reads otherwise is defined before it, so it serves.
+ */
+static int
+reused_id(const struct spvdot *c, nid n)
+{
+	int id, d;
+
+	for (id = 0; id < V.nid; id++) {
+		if (c->memo[id] != n || id == c->root || !read_as_ins(c, id))
+			continue;
+		d = SP.def[id];
+		if (d < 0 || d >= SP.orig_nin || SP.dead[d] ||
+		    spv_ty_c(c, V.id[id].type) != N.ty[n])
+			continue;
+		if (c->nphi && c->side && CFG.blk && CFG.blk[d] >= 0 &&
+		    c->side[CFG.blk[d]])
+			continue;
+		return id;
+	}
+	return -1;
+}
+
 /* the SPIR-V id computing node n (the ucas form of the rewrite) */
 static int
 dot_emit(struct spvdot *c, nid n)
@@ -7239,6 +7435,9 @@ dot_emit(struct spvdot *c, nid n)
 			return c->em[i].id;
 	if (c->fail)
 		return -1;
+	if (c->reuse && op != O_VAR && op != O_CONST &&
+	    (r = reused_id(c, n)) >= 0)
+		goto done;
 	if (op == O_VAR) {
 		int leaf = c->leaf[N.ki[n]];
 		rt = ty_id(c, N.ty[n]);
@@ -7652,6 +7851,59 @@ mark_dag(nid e, uint8_t *in)
 }
 
 /*
+ * Per id, its readers now: the live instructions, the module's and those
+ * the rewrites so far made, counted as SP.uses was before them (a value a
+ * rewrite replaced is read where its readers read the new one, and a
+ * rewritten root reads nothing), less what pure instructions nothing
+ * reads any more would read; those are marked in *gone (by index) when
+ * gone is given, as the dead instructions' sweep will take them.
+ */
+static int *
+uses_now(uint8_t **gone)
+{
+	int n = SP.orig_nid + 1024, *u = xcalloc((size_t)n, sizeof *u), k, i;
+	uint8_t *g = xcalloc((size_t)V.nin + 1, 1);
+	int changed = 1;
+
+	for (k = 0; k < V.nin; k++) {
+		const struct sins *I = &V.in[k];
+		if (SP.dead[k] || !strncmp(I->op, "OpName", 6) ||
+		    !strncmp(I->op, "OpMemberName", 12) ||
+		    !strncmp(I->op, "OpDecorate", 10) ||
+		    !strncmp(I->op, "OpMemberDecorate", 16))
+			continue;
+		for (i = 0; i < I->nop; i++)
+			if (I->opnd[i][0] == '%') {
+				int a = res_of(idx(I->opnd[i]));
+				if (a >= 0 && a < n)
+					u[a]++;
+			}
+	}
+	while (changed) {
+		changed = 0;
+		for (k = 0; k < V.nin; k++) {
+			const struct sins *I = &V.in[k];
+			if (SP.dead[k] || g[k] || I->res < 0 || I->res >= n ||
+			    u[I->res] || SP.def[I->res] != k || !pure_ins(k))
+				continue;
+			g[k] = 1;
+			changed = 1;
+			for (i = 0; i < I->nop; i++)
+				if (I->opnd[i][0] == '%') {
+					int a = res_of(idx(I->opnd[i]));
+					if (a >= 0 && a < n)
+						u[a]--;
+				}
+		}
+	}
+	if (gone)
+		*gone = g;
+	else
+		free(g);
+	return u;
+}
+
+/*
  * What the rewrite to e drops (the instructions read into c, but the
  * root, whose value e does not use) goes with the root when nothing else
  * reads it; one that something else reads stays, and its price is
@@ -7662,6 +7914,7 @@ static double
 drops_kept(const struct spvdot *c, int root, nid e)
 {
 	int *in = xcalloc((size_t)(V.nid + 1024), sizeof *in), id, i;
+	int *u = uses_now(NULL);
 	uint8_t *keep = xcalloc(N.n + 1, 1);
 	double stays = 0;
 
@@ -7675,11 +7928,106 @@ drops_kept(const struct spvdot *c, int root, nid e)
 		}
 	for (id = 0; id < V.nid; id++)
 		if (id != root && read_as_ins(c, id) && !keep[c->memo[id]] &&
-		    SP.uses[id] != in[id])
+		    u[id] > in[id])
 			stays += ins_cost_k(SP.def[id]);
 	free(in);
 	free(keep);
+	free(u);
 	return stays;
+}
+
+/* per id: its readers among the instructions read into c */
+static int *
+read_uses(const struct spvdot *c)
+{
+	int *in = xcalloc((size_t)(V.nid + 1024), sizeof *in), id, i;
+
+	for (id = 0; id < V.nid; id++)
+		if (read_as_ins(c, id)) {
+			const struct sins *I = &V.in[SP.def[id]];
+			for (i = first_arg(I); i < I->nop; i++)
+				if (I->opnd[i][0] == '%')
+					in[res_of(idx(I->opnd[i]))]++;
+		}
+	return in;
+}
+
+/*
+ * What replacing phi k (read into c as a select) leaves empty: its
+ * selection, when its merge has no other phi and every instruction on
+ * its sides but the control flow is one read into c whose readers are
+ * all read into c too or are the branches of that selection and of those
+ * nested on its sides.  Then no live value depends on the way taken, and
+ * those branches go to br (their indices, at most max): their conditions
+ * may be made true.  0 when not so.
+ */
+static int
+sel_empties(const struct spvdot *c, int k, const int *in, const int *u,
+    const uint8_t *gone, int *br, int max)
+{
+	int M = CFG.blk[k], s = CFG.hdr[M], H, T, F, nb = 0, q, pc, ok = 1;
+	const struct sins *B = &V.in[s + 1];
+	uint8_t *mark;
+
+	for (pc = V.id[M].label_at + 1; pc < SP.orig_nin; pc++) {
+		const char *op = V.in[pc].op;
+		if (strcmp(op, "OpPhi") && strcmp(op, "OpLine") &&
+		    strcmp(op, "OpNoLine"))
+			break;
+		if (pc != k && !SP.dead[pc] && !strcmp(op, "OpPhi"))
+			return 0;
+	}
+	H = CFG.blk[s];
+	T = idx(B->opnd[1]);
+	F = idx(B->opnd[2]);
+	mark = xcalloc((size_t)CFG.nid, 1);
+	if (T != M)
+		cfg_reach(T, H, M, mark, 1);
+	if (F != M)
+		cfg_reach(F, H, M, mark, 1);
+	br[nb++] = s + 1;
+	/* the branches first: what reads a condition may be one of them */
+	for (q = 0; q < CFG.nid && ok; q++) {
+		if (!mark[q])
+			continue;
+		for (pc = V.id[q].label_at + 1; pc < SP.orig_nin; pc++) {
+			const char *op = V.in[pc].op;
+			if (!strcmp(op, "OpBranchConditional")) {
+				if (nb == max)
+					ok = 0;
+				else
+					br[nb++] = pc;
+			}
+			if (!strcmp(op, "OpBranch") || !strcmp(op,
+			    "OpBranchConditional") || !strcmp(op, "OpLabel"))
+				break;
+		}
+	}
+	for (q = 0; q < CFG.nid && ok; q++) {
+		if (!mark[q])
+			continue;
+		for (pc = V.id[q].label_at + 1; pc < SP.orig_nin && ok; pc++) {
+			const struct sins *I = &V.in[pc];
+			int res = I->res, j, by = 0;
+			if (!strcmp(I->op, "OpBranch") || !strcmp(I->op,
+			    "OpBranchConditional") || !strcmp(I->op, "OpLabel"))
+				break;
+			if (SP.dead[pc] || gone[pc] || !strcmp(I->op, "OpLine") ||
+			    !strcmp(I->op, "OpNoLine") || !strcmp(I->op,
+			    "OpSelectionMerge"))
+				continue;
+			if (res < 0 || !read_as_ins(c, res)) {
+				ok = 0;
+				break;
+			}
+			for (j = 0; j < nb; j++)
+				by += res_of(idx(V.in[br[j]].opnd[0])) == res;
+			if (u[res] > in[res] + by)
+				ok = 0;
+		}
+	}
+	free(mark);
+	return ok ? nb : 0;
 }
 
 /* the module's bool type id, -1 */
@@ -7899,6 +8247,36 @@ sum_shares_factor(int id)
 	return 0;
 }
 
+/* k is a phi at a selection merge that reads as a select */
+static int
+phi_root(int k)
+{
+	int pc, pt, pf;
+
+	return phi_sel(k, &pc, &pt, &pf, NULL);
+}
+
+/* e reads a value defined on a side of a phi c read as a select */
+static int
+side_leaf(const struct spvdot *c, nid e)
+{
+	int d;
+
+	if (!e || N.op[e] == O_CONST)
+		return 0;
+	if (N.op[e] == O_VAR) {
+		if (N.ki[e] < 0 || N.ki[e] >= c->nleaf)
+			return 1;
+		d = SP.def[res_of(c->leaf[N.ki[e]])];
+		return d >= 0 && d < SP.orig_nin && CFG.blk[d] >= 0 &&
+		    c->side[CFG.blk[d]];
+	}
+	if (N.op[e] == O_TABLE)
+		return 1;
+	return side_leaf(c, N.a[e]) || side_leaf(c, N.b[e]) ||
+	    side_leaf(c, N.c[e]);
+}
+
 static int
 idrw_root_kind(int k, const char *partof)
 {
@@ -7918,7 +8296,8 @@ idrw_root_kind(int k, const char *partof)
 			return 1;
 		}
 	if ((!strcmp(I->op, "OpSelect") && int_width(idx(I->opnd[0])) == 32) ||
-	    !strcmp(I->op, "OpLogicalOr") || !strcmp(I->op, "OpLogicalAnd"))
+	    !strcmp(I->op, "OpLogicalOr") || !strcmp(I->op, "OpLogicalAnd") ||
+	    (int_width(idx(I->opnd[0])) == 32 && phi_root(k)))
 		return partof[I->res] == 1 ? 0 : 2;
 	/* a sum no other add or subtract reads, two of whose terms have a
 	 * factor in common: it may be taken out (ifx.c) */
@@ -7959,6 +8338,7 @@ idrw_pass(struct sbuf *rep, struct sbuf *rep2, struct sbuf *rep3,
 
 	if (!dot_type_ids(ty32))
 		return 0;
+	cfg_open();
 	partof = xcalloc((size_t)(V.nid + 1024), 1);
 	for (k = 0; k < SP.orig_nin; k++) {
 		const struct sins *I = &V.in[k];
@@ -7993,7 +8373,7 @@ idrw_pass(struct sbuf *rep, struct sbuf *rep2, struct sbuf *rep3,
 		const struct sins *I = &V.in[k];
 		struct irw *r;
 		int root, fin, nr, best = -1, base, uns, div, nin0, nk0, kind;
-		int smod = 0, remid = -1;
+		int smod = 0, remid = -1, nfold = 0, fold[16], tv;
 		double kept = 0;
 		uint64_t dv;
 		ty_t t, vt;
@@ -8002,7 +8382,7 @@ idrw_pass(struct sbuf *rep, struct sbuf *rep2, struct sbuf *rep3,
 		char sl[160];
 		const char *s, *e;
 
-		if (SP.dead[k] || !pure_ins(k))
+		if (SP.dead[k] || (!pure_ins(k) && !phi_root(k)))
 			continue;
 		root = I->res;
 		uns = !strcmp(I->op, "OpUDiv") || !strcmp(I->op, "OpUMod");
@@ -8034,6 +8414,7 @@ idrw_pass(struct sbuf *rep, struct sbuf *rep2, struct sbuf *rep3,
 				    x0, div ? O_DIV : O_MOD, vt, 32, 0);
 				if (!cs || c.fail || c.nleaf == 0) {
 					free(c.memo);
+			free(c.side);
 					continue;
 				}
 				kind = 4;
@@ -8062,6 +8443,7 @@ idrw_pass(struct sbuf *rep, struct sbuf *rep2, struct sbuf *rep3,
 			    !const_of(idx(I->opnd[base + 1]), &dv) || dv < 3 ||
 			    dv >= (1ULL << 31)) {
 				free(c.memo);
+			free(c.side);
 				continue;
 			}
 			t = spv_ty(V.id[root].type);
@@ -8090,6 +8472,7 @@ idrw_pass(struct sbuf *rep, struct sbuf *rep2, struct sbuf *rep3,
 			if (int_width(V.id[ra].type) != 32 || dv >= (1ULL << 31) ||
 			    (!strcmp(M->op, "OpSMod") && rv != 0)) {
 				free(c.memo);
+			free(c.side);
 				continue;
 			}
 			body = mk_bin(!strcmp(I->op, "OpIEqual") ? O_EQ : O_NE,
@@ -8097,8 +8480,12 @@ idrw_pass(struct sbuf *rep, struct sbuf *rep2, struct sbuf *rep3,
 			    0)), mk_const_i(vt, (int64_t)dv)), mk_const_i(vt, rv));
 		} else if (kind == 2 && tybool >= 0) {
 			/* the compares, selects and logic under it are read as
-			 * well */
+			 * well, and phis at selection merges as selects */
 			c.rdsel = 1;
+			c.rdphi = 1;
+			c.reuse = 1;
+			c.root = root;
+			c.side = xcalloc((size_t)CFG.nid, 1);
 			t = spv_ty_c(&c, V.id[root].type);
 			body = t ? mk_cast(t, spv_node(&c, root, 0)) : 0;
 		} else if (kind == 3) {
@@ -8106,11 +8493,13 @@ idrw_pass(struct sbuf *rep, struct sbuf *rep2, struct sbuf *rep3,
 			body = t ? mk_cast(t, spv_node(&c, root, 0)) : 0;
 		} else {
 			free(c.memo);
+			free(c.side);
 			continue;
 		}
 		c.f.body = body;
 		if (!t || c.fail || c.nleaf == 0) {
 			free(c.memo);
+			free(c.side);
 			continue;
 		}
 		nr = irw_cands(&c.f, body, &r);
@@ -8128,23 +8517,69 @@ cands:
 			    (r[i].at == body || r[i].at == N.a[body]) : kind ?
 			    r[i].derived : r[i].nosat) || wide_in(r[i].e, 0))
 				continue;
+			/* through a phi read as a select: the whole value, from
+			 * what is computed before the selection (what a side
+			 * computes is there on that side only) */
+			if (c.nphi && (!(r[i].at == body || (N.op[body] == O_CAST &&
+			    r[i].at == N.a[body])) || side_leaf(&c, r[i].e)))
+				continue;
 			cost = fuse_expr_cost(m, r[i].e);
 			if (cost < before && (best < 0 || cost < after)) {
 				best = i;
 				after = cost;
 			}
 		}
-		if (best >= 0 && kind && kind != 4)
-			after += (float)(kept = drops_kept(&c, root, r[best].e));
-		if (best < 0 || !(after < before) ||
-		    !dot_translation_ok(&c, root, r[best].e)) {
+		if (best >= 0 && kind && kind != 4) {
+			kept = drops_kept(&c, root, r[best].e);
+			/* a phi's selection left empty: its branches' conditions
+			 * become true, and a condition only they read goes */
+			nfold = 0;
+			if (!strcmp(I->op, "OpPhi")) {
+				uint8_t *keep = xcalloc(N.n + 1, 1), *gone;
+				int *in = read_uses(&c), *u = uses_now(&gone), j, q;
+				mark_dag(r[best].e, keep);
+				nfold = sel_empties(&c, k, in, u, gone, fold, 16);
+				for (j = 0; j < nfold; j++) {
+					int cv = res_of(idx(V.in[fold[j]].opnd[0])), by = 0;
+					for (q = 0; q < nfold; q++)
+						by += res_of(idx(V.in[fold[q]].opnd[0])) == cv;
+					/* once, for the first branch that reads it */
+					for (q = 0; q < j; q++)
+						if (res_of(idx(V.in[fold[q]].opnd[0])) == cv)
+							break;
+					if (q == j && read_as_ins(&c, cv) &&
+					    !keep[c.memo[cv]] && u[cv] <= in[cv] + by &&
+					    u[cv] > in[cv])
+						kept -= ins_cost_k(SP.def[cv]);
+				}
+				free(in);
+				free(u);
+				free(gone);
+				free(keep);
+			}
+			after += (float)kept;
+		}
+		if (best >= 0 && after < before) {
+			CFG.bycond = c.nphi > 0;
+			if (!dot_translation_ok(&c, root, r[best].e))
+				best = -1;
+			CFG.bycond = 0;
+			SP.stamp++;	/* what was evaluated so is not kept */
+		}
+		if (best < 0 || !(after < before)) {
 			irw_free(r, nr);
 			free(c.memo);
+			free(c.side);
 			continue;
 		}
 		nin0 = V.nin;
 		nk0 = SP.nnewk;
-		fin = dot_emit(&c, r[best].e);
+		/* a phi's replacement goes after its block's phis */
+		if (!strcmp(I->op, "OpPhi"))
+			c.k = after_phis(k);
+		/* the fold was priced in: without its constant, nothing */
+		tv = nfold ? const_id(tybool, 1) : 0;
+		fin = tv < 0 ? -1 : dot_emit(&c, r[best].e);
 		if (c.fail || fin < 0) {
 			/* take back what was written */
 			for (i = nin0; i < V.nin; i++) {
@@ -8157,11 +8592,17 @@ cands:
 			SP.nnewk = nk0;
 			irw_free(r, nr);
 			free(c.memo);
+			free(c.side);
 			continue;
 		}
 		I = &V.in[k];	/* dot_emit() may have moved V.in */
 		SP.alias[root] = fin;
 		SP.dead[k] = 1;
+		for (i = 0; i < nfold; i++) {
+			free(V.in[fold[i]].opnd[0]);
+			V.in[fold[i]].opnd[0] = strdup(V.id[tv].tok);
+			SP.rw[fold[i]] = 1;
+		}
 		snprintf(log[n].from, sizeof log[n].from, "%s", I->text);
 		snprintf(log[n].to, sizeof log[n].to, "%s", shared_str(r[best].e,
 		    150));
@@ -8192,6 +8633,11 @@ cands:
 				sb_printf(o, "%s", sl);
 			if (kind)
 				sb_printf(o, "      %s\n", r[best].what);
+			if (nfold)
+				sb_printf(o, "      nothing is left on the sides of the "
+				    "selection%s it merges: %s condition%s made true\n",
+				    nfold > 1 ? "s" : "", nfold > 1 ? "their" : "its",
+				    nfold > 1 ? "s are" : " is");
 			if (kept > 0)
 				sb_printf(o, "      the price counts %g for what it drops "
 				    "that something else reads too: that stays\n", kept);
@@ -8206,8 +8652,10 @@ cands:
 		n++;
 		irw_free(r, nr);
 		free(c.memo);
+			free(c.side);
 	}
 	free(partof);
+	cfg_close();
 	return n;
 }
 

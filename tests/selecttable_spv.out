@@ -1,0 +1,121 @@
+  note: the ```glsl block was compiled to SPIR-V with glslangValidator
+  optimized with spirv-opt -O (what follows is beyond that)
+> use gt1030
+cost model: gt1030
+> spvsimplify nofile nofunctions
+simplify: 76 SPIR-V instructions, 0 rewrites proved by SAT (bit-precise: equal for every input), 1 map of one value made a table or a multiply (derived, below), 3 dead instructions removed
+  integer arithmetic cost under gt1030 (each instruction once): 7.375 -> 6 (-18.6%)
+  by kind:
+       1  a map of one small-range value as a table or a multiply and a shift  -3
+  rewrites:
+    %53 = OpPhi %uint %uint_3 %38 %46 %40
+      ->  0x11113511 >> ((%27 & 7) << 2) & 15   (a map of one small-range value as a table or a multiply and a shift; -3)
+      (line 8: uint want = m == 3u ? 3u : m == 2u ? 5u : 1u;)
+  divisibility tests and maps of one value (derived by idrw.c: a multiply and a compare, a table in one constant, a multiply and a shift; kept under gt1030):
+    %53 = OpPhi %uint %uint_3 %38 %46 %40
+      ->  0x11113511 >> ((%27 & 7) << 2) & 15   (cost 9 -> 6)
+      (line 8: uint want = m == 3u ? 3u : m == 2u ? 5u : 1u;)
+      the map %27 & 7 == 3 ? 3 : %27 & 7 == 2 ? 5 : 1 of %27 & 7 as a table in one constant (8 entries of 4 bits)
+      nothing is left on the sides of the selection it merges: its condition is made true
+      holds where %27 & 7 in [0, 7] (interval arithmetic over the parameters' ranges)
+      %27 & 7 == 3 ? 3 : %27 & 7 == 2 ? 5 : 1 at %27 & 7 = 0..7 is [1, 1, 5, 3, 1, 1, 1, 1] (evaluated at each of the 8)
+      bits [4*i, 4*i + 4) of 0x11113511 hold the value at %27 & 7 = i: shifting right by that many bits times %27 & 7 and masking reads it
+      the read costs 5 under gt1030, the other layouts: 4-bit entries less the least value 6, 3-bit entries less the least value 7, 3-bit entries 6
+  proved; the operands' definitions were expanded up to 16 levels, the rest (loads, loop phis, spec constants) are free inputs
+  (nofile: simplified.spvasm, 2477 bytes, checksum 9ec2ddc7)
+  note: the ```glsl block was compiled to SPIR-V with glslangValidator
+  optimized with spirv-opt -O (what follows is beyond that)
+> use gt1030
+cost model: gt1030
+> spvsimplify nofile nofunctions
+simplify: 187 SPIR-V instructions, 0 rewrites proved by SAT (bit-precise: equal for every input), 3 maps of one value made a table or a multiply (derived, below), 8 dead instructions removed
+  integer arithmetic cost under gt1030 (each instruction once): 60 -> 56.875 (-5.2%)
+  fused by the model in the result (one instruction for several):
+    imad             1 x 3     = 3  (a*b + c; saves 1)
+    shl_add          2 x 2     = 4  ((a << k) + b; saves 2)
+  by kind:
+       3  a map of one small-range value as a table or a multiply and a shift  -9.5
+  rewrites:
+    %120 = OpLogicalOr %bool %117 %119
+      ->  bool(14 >> (%27 & 7))   (a map of one small-range value as a table or a multiply and a shift; -6.125)
+      (line 19: else if (opaque ? m == 1u || m == 3u || m == 2u : m == 7u))
+    %160 = OpPhi %uint %uint_3 %130 %135 %132
+      ->  0x11113511 >> ((%27 & 7) << 2) & 15   (a map of one small-range value as a table or a multiply and a shift; -3)
+      (line 20: want = m == 3u ? 3u : m == 2u ? 5u : 1u;)
+    %91 = OpLogicalOr %bool %88 %90
+      ->  bool(0x30 >> (%27 & 7))   (a map of one small-range value as a table or a multiply and a shift; -0.375)
+      (line 17: else if (m == 4u || m == 5u))
+  dot products: 1 sum of products would be a dot product under gt1030 (cost -1), not written: the module does not declare SPV_KHR_integer_dot_product (OpCapability DotProduct; in GLSL, #extension GL_EXT_integer_dot_product)
+  divisibility tests and maps of one value (derived by idrw.c: a multiply and a compare, a table in one constant, a multiply and a shift; kept under gt1030):
+    %91 = OpLogicalOr %bool %88 %90
+      ->  bool(0x30 >> (%27 & 7))   (cost 6.75 -> 6.375)
+      (line 17: else if (m == 4u || m == 5u))
+      the map %27 & 7 == 4 || %27 & 7 == 5 of %27 & 7 as a table in one constant (8 entries of 1 bit)
+      the price counts 2.375 for what it drops that something else reads too: that stays
+      holds where %27 & 7 in [0, 7] (interval arithmetic over the parameters' ranges)
+      %27 & 7 == 4 || %27 & 7 == 5 at %27 & 7 = 0..7 is [0, 0, 0, 0, 1, 1, 0, 0] (evaluated at each of the 8)
+      bits [1*i, 1*i + 1) of 0x30 hold the value at %27 & 7 = i: shifting right by %27 & 7 and taking the low bit reads it
+    %120 = OpLogicalOr %bool %117 %119
+      ->  bool(14 >> (%27 & 7))   (cost 10.125 -> 4)
+      (line 19: else if (opaque ? m == 1u || m == 3u || m == 2u : m == 7u))
+      the map %27 & 7 == 1 || %27 & 7 == 3 || %27 & 7 == 2 of %27 & 7 as a table in one constant (8 entries of 1 bit)
+      holds where %27 & 7 in [0, 7] (interval arithmetic over the parameters' ranges)
+      %27 & 7 == 1 || %27 & 7 == 3 || %27 & 7 == 2 at %27 & 7 = 0..7 is [0, 1, 1, 1, 0, 0, 0, 0] (evaluated at each of the 8)
+      bits [1*i, 1*i + 1) of 0xe hold the value at %27 & 7 = i: shifting right by %27 & 7 and taking the low bit reads it
+    %160 = OpPhi %uint %uint_3 %130 %135 %132
+      ->  0x11113511 >> ((%27 & 7) << 2) & 15   (cost 9 -> 6)
+      (line 20: want = m == 3u ? 3u : m == 2u ? 5u : 1u;)
+      the map %27 & 7 == 3 ? 3 : %27 & 7 == 2 ? 5 : 1 of %27 & 7 as a table in one constant (8 entries of 4 bits)
+      nothing is left on the sides of the selection it merges: its condition is made true
+      holds where %27 & 7 in [0, 7] (interval arithmetic over the parameters' ranges)
+      %27 & 7 == 3 ? 3 : %27 & 7 == 2 ? 5 : 1 at %27 & 7 = 0..7 is [1, 1, 5, 3, 1, 1, 1, 1] (evaluated at each of the 8)
+      bits [4*i, 4*i + 4) of 0x11113511 hold the value at %27 & 7 = i: shifting right by that many bits times %27 & 7 and masking reads it
+      the read costs 5 under gt1030, the other layouts: 4-bit entries less the least value 6, 3-bit entries less the least value 7, 3-bit entries 6
+  proved; the operands' definitions were expanded up to 16 levels, the rest (loads, loop phis, spec constants) are free inputs
+  (nofile: simplified.spvasm, 5581 bytes, checksum fbe4a3cc)
+  note: the ```glsl block was compiled to SPIR-V with glslangValidator
+  optimized with spirv-opt -O (what follows is beyond that)
+> use gt1030
+cost model: gt1030
+> spvsimplify nofile nofunctions
+simplify: 88 SPIR-V instructions, 0 rewrites proved by SAT (bit-precise: equal for every input), 2 maps of one value made a table or a multiply (derived, below), 7 dead instructions removed
+  integer arithmetic cost under gt1030 (each instruction once): 9.75 -> 6 (-38.5%)
+  by kind:
+       2  a map of one small-range value as a table or a multiply and a shift  -7
+  rewrites:
+    %58 = OpPhi %uint %uint_3 %36 %57 %44
+      ->  0x12113511 >> ((%27 & 7) << 2) & 15   (a map of one small-range value as a table or a multiply and a shift; -4)
+      (line 7: b.d[i] = k == 3u ? 3u : k == 2u ? 5u : k == 6u ? 2u : 1u;)
+    %57 = OpPhi %uint %uint_5 %43 %51 %46
+      ->  0x12111511 >> ((%27 & 7) << 2) & 15   (a map of one small-range value as a table or a multiply and a shift; -3)
+      (line 7: b.d[i] = k == 3u ? 3u : k == 2u ? 5u : k == 6u ? 2u : 1u;)
+  divisibility tests and maps of one value (derived by idrw.c: a multiply and a compare, a table in one constant, a multiply and a shift; kept under gt1030):
+    %57 = OpPhi %uint %uint_5 %43 %51 %46
+      ->  0x12111511 >> ((%27 & 7) << 2) & 15   (cost 9 -> 6)
+      (line 7: b.d[i] = k == 3u ? 3u : k == 2u ? 5u : k == 6u ? 2u : 1u;)
+      the map %27 & 7 == 2 ? 5 : %27 & 7 == 6 ? 2 : 1 of %27 & 7 as a table in one constant (8 entries of 4 bits)
+      nothing is left on the sides of the selection it merges: its condition is made true
+      holds where %27 & 7 in [0, 7] (interval arithmetic over the parameters' ranges)
+      %27 & 7 == 2 ? 5 : %27 & 7 == 6 ? 2 : 1 at %27 & 7 = 0..7 is [1, 1, 5, 1, 1, 1, 2, 1] (evaluated at each of the 8)
+      bits [4*i, 4*i + 4) of 0x12111511 hold the value at %27 & 7 = i: shifting right by that many bits times %27 & 7 and masking reads it
+      the read costs 5 under gt1030, the other layouts: 4-bit entries less the least value 6, 3-bit entries less the least value 7, 3-bit entries 6
+    %58 = OpPhi %uint %uint_3 %36 %57 %44
+      ->  0x12113511 >> ((%27 & 7) << 2) & 15   (cost 10 -> 6)
+      (line 7: b.d[i] = k == 3u ? 3u : k == 2u ? 5u : k == 6u ? 2u : 1u;)
+      the map %27 & 7 == 3 ? 3 : 0x12111511 >> ((%27 & 7) << 2) & 15 of %27 & 7 as a table in one constant (8 entries of 4 bits)
+      nothing is left on the sides of the selections it merges: their conditions are made true
+      holds where %27 & 7 in [0, 7] (interval arithmetic over the parameters' ranges)
+      %27 & 7 == 3 ? 3 : 0x12111511 >> ((%27 & 7) << 2) & 15 at %27 & 7 = 0..7 is [1, 1, 5, 3, 1, 1, 2, 1] (evaluated at each of the 8)
+      bits [4*i, 4*i + 4) of 0x12113511 hold the value at %27 & 7 = i: shifting right by that many bits times %27 & 7 and masking reads it
+      the read costs 5 under gt1030, the other layouts: 4-bit entries less the least value 6, 3-bit entries less the least value 7, 3-bit entries 6
+  proved; the operands' definitions were expanded up to 16 levels, the rest (loads, loop phis, spec constants) are free inputs
+  (nofile: simplified.spvasm, 2666 bytes, checksum 7a7622d8)
+  note: the ```glsl block was compiled to SPIR-V with glslangValidator
+  optimized with spirv-opt -O (what follows is beyond that)
+> use gt1030
+cost model: gt1030
+> spvsimplify nofile nofunctions
+simplify: 78 SPIR-V instructions, 0 rewrites proved by SAT (bit-precise: equal for every input), 0 dead instructions removed
+  integer arithmetic cost under gt1030 (each instruction once): 8.375 -> 8.375 (+0.0%)
+  nothing to rewrite: no cheaper form of an integer instruction could be proved
+  proved; the operands' definitions were expanded up to 16 levels, the rest (loads, loop phis, spec constants) are free inputs
