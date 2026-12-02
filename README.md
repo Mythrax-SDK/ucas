@@ -37,15 +37,19 @@ the same sources and generated headers:
 
 ```sh
 cmake -S . -B build -DCMAKE_C_COMPILER=clang
-cmake --build build
-(cd build && ctest --output-on-failure)
+cmake --build build -j 8
+(cd build && ctest --output-on-failure -j 8)
 ```
 
-`ctest` runs the SAT self-test and a portable smoke set (`cost`, `find`,
-and the JSON schema).  The full `tests/*.ucas` golden outputs stay on the
-BSD make/FreeBSD path: several numeric lines differ in their last digits
-between C libraries, and SAT conflict counts differ between compilers, so
-exact-output CI on Linux would be red for reasons unrelated to the code.
+`ctest` runs the two self-tests and the goldens `tests/portable.list`
+names, each as a test of its own (`ctest -R golden/find`): the ones that
+print their `.out` with gcc and with clang on glibc, whether or not
+glslangValidator and the SPIRV-Tools are installed.  The other goldens
+stay on the BSD make/FreeBSD path: some numeric lines differ in their last
+digits between C libraries, some outputs follow the order in which the
+compiler evaluates a call's arguments, and many need the shader tools, so
+exact-output CI of all of them on Linux would be red for reasons unrelated
+to the change under test.
 
 ## A tour
 

@@ -101,12 +101,19 @@ add_custom_command(
   VERBATIM)
 add_custom_target(snippets ALL DEPENDS "${UCAS_SNIPDIR}/grown.stamp")
 
-# The two self-tests `make test` starts with, then the portable goldens.
+# The two self-tests `make test` starts with, then one test for each golden
+# tests/portable.list names (tools/smoke.sh runs it as the Makefile does),
+# so that `ctest -j` runs them side by side and names the one that fails.
 enable_testing()
 add_test(NAME sat-selftest COMMAND ucas --sat-selftest)
 add_test(NAME sort-selftest COMMAND ucas --sort-selftest)
-add_test(NAME portable-smoke
-  COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/tools/smoke.sh" "$<TARGET_FILE:ucas>")
-set_tests_properties(portable-smoke PROPERTIES
-  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-  ENVIRONMENT "UCAS_SPIRV_CROSS=none")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/portable.list")
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/tests/portable.list" UCAS_PORTABLE
+  REGEX "^[^#]")
+foreach(t IN LISTS UCAS_PORTABLE)
+  add_test(NAME "golden/${t}"
+    COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/tools/smoke.sh"
+      "$<TARGET_FILE:ucas>" "${t}")
+  set_tests_properties("golden/${t}" PROPERTIES SKIP_RETURN_CODE 77)
+endforeach()
