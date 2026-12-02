@@ -1,12 +1,23 @@
 name: linux
 
+# A pull request's branch is built once, as the pull request; a push builds
+# only master.
 on:
   push:
+    branches: [master]
   pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -21,4 +32,16 @@ jobs:
       - name: Build
         run: cmake --build build
       - name: Test
-        run: cd build && ctest --output-on-failure
+        run: cd build && ctest --output-on-failure --parallel "$(nproc)"
+
+  # The canonical Makefile builds too: CMake globs src/*.c, so a source that
+  # is missing from SRCS (or listed and gone) shows only here.
+  bmake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install bmake
+        run: sudo apt-get update && sudo apt-get install -y bmake
+      - name: Build
+        run: mkdir "$RUNNER_TEMP/obj" && MAKEOBJDIR="$RUNNER_TEMP/obj" bmake -j"$(nproc)"

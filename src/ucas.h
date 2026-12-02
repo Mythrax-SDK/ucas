@@ -19,12 +19,17 @@
 #include <stdint.h>
 #include <stdio.h>
 
-/* C99 has no math constants; define them once for every C library. */
+/*
+ * C99 has no math constants; define them once for every C library.  Many
+ * sources include this before <math.h>, which then defines them again: the
+ * digits are spelt as glibc's and FreeBSD's <math.h> spell them, so that it
+ * is the same definition.
+ */
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
 #ifndef M_E
-#define M_E 2.71828182845904523536
+#define M_E 2.7182818284590452354
 #endif
 #ifndef M_LN2
 #define M_LN2 0.69314718055994530942

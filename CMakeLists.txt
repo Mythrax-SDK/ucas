@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # An optional build path for hosts without BSD make.  The BSD Makefile is
-# still the canonical build on FreeBSD; keep the two source lists in sync.
+# still the canonical build on FreeBSD: it lists the sources, this globs
+# src/*.c, and the two sets must agree.
 cmake_minimum_required(VERSION 3.16)
 project(ucas C)
 
@@ -84,8 +85,26 @@ target_compile_options(ucas PRIVATE
 # stb_image is vendored and unmodified; its warnings are not ours.
 set_source_files_properties(src/img.c PROPERTIES COMPILE_OPTIONS "-w")
 
+# The snippet databases `find F snippets` reads (the Makefile's `snippets`
+# target): ucas grows them from snippets/grow.ucas at every build.  The
+# Makefile writes them next to grow.ucas; here they go to the build
+# directory, and UCAS_SNIPDIR names it.
+set(UCAS_SNIPDIR "${CMAKE_CURRENT_BINARY_DIR}/snippets")
+target_compile_definitions(ucas PRIVATE "UCAS_SNIPDIR=\"${UCAS_SNIPDIR}\"")
+add_custom_command(
+  OUTPUT "${UCAS_SNIPDIR}/grown.stamp"
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${UCAS_SNIPDIR}"
+  COMMAND sh -c "cd '${UCAS_SNIPDIR}' && '$<TARGET_FILE:ucas>' \
+    '${CMAKE_CURRENT_SOURCE_DIR}/snippets/grow.ucas' > /dev/null"
+  COMMAND "${CMAKE_COMMAND}" -E touch "${UCAS_SNIPDIR}/grown.stamp"
+  DEPENDS ucas snippets/grow.ucas
+  VERBATIM)
+add_custom_target(snippets ALL DEPENDS "${UCAS_SNIPDIR}/grown.stamp")
+
+# The two self-tests `make test` starts with, then the portable goldens.
 enable_testing()
 add_test(NAME sat-selftest COMMAND ucas --sat-selftest)
+add_test(NAME sort-selftest COMMAND ucas --sort-selftest)
 add_test(NAME portable-smoke
   COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/tools/smoke.sh" "$<TARGET_FILE:ucas>")
 set_tests_properties(portable-smoke PROPERTIES
